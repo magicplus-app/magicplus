@@ -410,19 +410,15 @@ export function AppShell({
                     Modifier le profil
                   </Button>
 
-                  {/* Actions regroupées façon Discord */}
-                  <div className="mt-3 rounded-[9px] border border-[var(--border-secondary)] bg-[var(--surface-secondary)] p-1">
-                    {/* Ligne statut avec sous-menu latéral façon Discord */}
-                    <div
-                      className="relative"
-                      onMouseEnter={() => setStatusOpen(true)}
-                      onMouseLeave={() => setStatusOpen(false)}
-                    >
+                  {/* Actions directement sur la carte (sans encadré imbriqué) */}
+                  <div className="mt-3 border-t border-[var(--mp-hairline)] pt-2">
+                    {/* Ligne statut : clic pour ouvrir/fermer le sous-menu latéral façon Discord */}
+                    <div className="relative">
                       <button
                         type="button"
                         onClick={() => setStatusOpen((v) => !v)}
                         aria-expanded={statusOpen}
-                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors ${
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[7px] px-2 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors ${
                           statusOpen ? "bg-[var(--mp-rail-hover)]" : "hover:bg-[var(--mp-rail-hover)]"
                         }`}
                       >
@@ -485,8 +481,11 @@ export function AppShell({
                     {onCopyHandle && (
                       <button
                         type="button"
-                        onClick={onCopyHandle}
-                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors hover:bg-[var(--mp-rail-hover)]"
+                        onClick={() => {
+                          setStatusOpen(false);
+                          onCopyHandle();
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors hover:bg-[var(--mp-rail-hover)]"
                       >
                         <Copy size={14} className="text-[var(--mp-muted)]" />
                         <span>Copier le pseudo</span>
@@ -496,8 +495,11 @@ export function AppShell({
                     {onLogout && (
                       <button
                         type="button"
-                        onClick={onLogout}
-                        className="mt-0.5 flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-danger-ink)] transition-colors hover:bg-[var(--mp-danger-soft)]"
+                        onClick={() => {
+                          setStatusOpen(false);
+                          onLogout();
+                        }}
+                        className="mt-0.5 flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2 py-2 text-left text-[13px] text-[var(--mp-danger-ink)] transition-colors hover:bg-[var(--mp-danger-soft)]"
                       >
                         <LogOut size={14} />
                         <span>Se déconnecter</span>
