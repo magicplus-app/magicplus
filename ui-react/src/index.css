@@ -393,6 +393,105 @@
   animation-delay: 0.16s;
 }
 
+/* Micro-animations des icônes de navigation au survol */
+.mp-nav-ico {
+  overflow: visible;
+  transform-origin: center;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.mp-nav-ico path,
+.mp-nav-ico rect {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.mp-nav-btn:hover .mp-nav-ico {
+  opacity: 1;
+}
+
+@keyframes mp-ico-chat-pop {
+  0% { transform: scale(1) rotate(0deg); }
+  45% { transform: scale(1.12) rotate(-10deg) translateY(-0.5px); }
+  100% { transform: scale(1.05) rotate(-4deg); }
+}
+
+@keyframes mp-ico-friends-bounce {
+  0% { transform: scale(1) translateY(0); }
+  45% { transform: scale(1.12) translateY(-1px); }
+  100% { transform: scale(1.04) translateY(0); }
+}
+
+@keyframes mp-ico-wave-pulse {
+  0% { opacity: 0.35; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes mp-ico-clip-head-snap {
+  0% { transform: translateY(0); }
+  35% { transform: translateY(-1.2px); }
+  75% { transform: translateY(0.4px); }
+  100% { transform: translateY(0); }
+}
+
+@keyframes mp-ico-clip-lines-in {
+  0% { opacity: 0.4; transform: translateX(-0.8px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes mp-ico-clip-lift {
+  0% { transform: translateY(0) rotate(0deg); }
+  45% { transform: translateY(-1px) rotate(-4deg); }
+  100% { transform: translateY(-0.4px) rotate(-1.5deg); }
+}
+
+.mp-nav-btn:hover .mp-ico-chat {
+  animation: mp-ico-chat-pop 340ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.mp-nav-btn:hover .mp-ico-friends {
+  animation: mp-ico-friends-bounce 320ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.mp-nav-btn:hover .mp-ico-network .mp-wave-inner {
+  transform-origin: 8px 7.25px;
+  transform-box: view-box;
+  animation: mp-ico-wave-pulse 460ms ease-out forwards;
+}
+
+.mp-nav-btn:hover .mp-ico-network .mp-wave-outer {
+  transform-origin: 8px 7.25px;
+  transform-box: view-box;
+  animation: mp-ico-wave-pulse 480ms 90ms ease-out both;
+}
+
+.mp-nav-btn:hover .mp-ico-transfers .mp-arrow-top {
+  transform: translateX(1.6px);
+}
+
+.mp-nav-btn:hover .mp-ico-transfers .mp-arrow-bottom {
+  transform: translateX(-1.6px);
+}
+
+.mp-nav-btn:hover .mp-ico-clipboard {
+  animation: mp-ico-clip-lift 340ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.mp-nav-btn:hover .mp-ico-clipboard .mp-clip-head {
+  animation: mp-ico-clip-head-snap 360ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.mp-nav-btn:hover .mp-ico-clipboard .mp-clip-lines {
+  animation: mp-ico-clip-lines-in 280ms 60ms ease-out both;
+}
+
+.mp-nav-btn:hover .mp-ico-settings {
+  transform: rotate(60deg);
+  transition-duration: 420ms;
+}
+
 /* Respect des préférences de réduction de mouvement */
 @media (prefers-reduced-motion: reduce) {
   .mp-logo-piece {

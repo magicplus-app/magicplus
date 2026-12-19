@@ -17,12 +17,13 @@ const NAV_ITEMS: Array<{
   id: PageId;
   label: string;
   icon: typeof MessageSquare;
+  animClass: string;
 }> = [
-  { id: "chat", label: "Discussions", icon: MessageSquare },
-  { id: "friends", label: "Amis", icon: Users },
-  { id: "network", label: "Réseau", icon: Wifi },
-  { id: "transfers", label: "Transferts", icon: ArrowLeftRight },
-  { id: "clipboard", label: "Presse-papiers", icon: ClipboardList },
+  { id: "chat", label: "Discussions", icon: MessageSquare, animClass: "mp-ico-chat" },
+  { id: "friends", label: "Amis", icon: Users, animClass: "mp-ico-friends" },
+  { id: "network", label: "Réseau", icon: Wifi, animClass: "mp-ico-network" },
+  { id: "transfers", label: "Transferts", icon: ArrowLeftRight, animClass: "mp-ico-transfers" },
+  { id: "clipboard", label: "Presse-papiers", icon: ClipboardList, animClass: "mp-ico-clipboard" },
 ];
 
 const PRESENCE_OPTIONS: Array<{
@@ -163,7 +164,7 @@ export function AppShell({
 
           {/* Navigation principale */}
           <nav aria-label="Navigation principale" className="flex flex-col gap-0.5">
-            {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+            {NAV_ITEMS.map(({ id, label, icon: Icon, animClass }) => {
               const active = page === id;
               const badgeCount =
                 id === "chat" ? unreadChat : id === "friends" ? pendingFriends : 0;
@@ -174,7 +175,7 @@ export function AppShell({
                   aria-label={label}
                   aria-current={active ? "page" : undefined}
                   onClick={() => onNavigate(id)}
-                  className={`relative flex w-full items-center rounded-[8px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
+                  className={`mp-nav-btn relative flex w-full items-center rounded-[8px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
                     collapsed ? "h-9 justify-center px-0" : "h-[34px] gap-2.5 px-2.5 text-left"
                   } ${
                     active
@@ -185,7 +186,7 @@ export function AppShell({
                   <Icon
                     size={16}
                     filled={active}
-                    className={`shrink-0 ${active ? "text-[var(--mp-ink)]" : "opacity-80"}`}
+                    className={`mp-nav-ico ${animClass} shrink-0 ${active ? "text-[var(--mp-ink)]" : "opacity-80"}`}
                   />
                   {!collapsed && <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>}
                   {!collapsed && badgeCount > 0 && (
@@ -232,13 +233,13 @@ export function AppShell({
                 type="button"
                 aria-label="Paramètres"
                 onClick={onOpenSettings}
-                className={`flex h-9 w-full items-center justify-center rounded-[8px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
+                className={`mp-nav-btn flex h-9 w-full items-center justify-center rounded-[8px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
                   settingsOpen
                     ? "bg-[var(--mp-rail-active)] text-[var(--mp-ink)]"
                     : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
                 }`}
               >
-                <Settings size={16} filled={settingsOpen} />
+                <Settings size={16} filled={settingsOpen} className="mp-nav-ico mp-ico-settings" />
               </button>
               <Tooltip.Content placement="right">Paramètres</Tooltip.Content>
             </Tooltip>
@@ -246,13 +247,13 @@ export function AppShell({
             <button
               type="button"
               onClick={onOpenSettings}
-              className={`flex h-[34px] w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
+              className={`mp-nav-btn flex h-[34px] w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
                 settingsOpen
                   ? "bg-[var(--mp-rail-active)] font-medium text-[var(--mp-ink)]"
                   : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
               }`}
             >
-              <Settings size={16} filled={settingsOpen} className="shrink-0" />
+              <Settings size={16} filled={settingsOpen} className="mp-nav-ico mp-ico-settings shrink-0" />
               <span className="truncate">Paramètres</span>
             </button>
           )}

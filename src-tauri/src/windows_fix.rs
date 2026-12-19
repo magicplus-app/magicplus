@@ -2,20 +2,26 @@
 //!
 //! Sur certaines configurations (ex. Windows 11 build 26300 + pilotes GPU/Parsec),
 //! la fenêtre enfant `Chrome_WidgetWin_1` créée par WebView2 reste marquée
-//! `DWMWA_CLOAKED != 0` bien qu'elle soit visible (`WS_VISIBLE`). Résultat :
-//! `WindowFromPoint` / `ChildWindowFromPointEx(CWP_SKIPINVISIBLE)` s'arrête sur
-//! `Chrome_WidgetWin_0` (qui appartient à notre processus) et les clics souris
-//! n'atteignent jamais le rendu web.
+//! `DWMWA_CLOAKED != 0` bien qu'elle soit visible (`WS_VISIBLE`). Conséquences :
+//! 1. `WindowFromPoint` s'arrête sur `Chrome_WidgetWin_0` : les clics et la
+//!    molette n'atteignent plus le rendu web.
+//! 2. Chromium voit sa fenêtre enfant comme masquée par DWM et émet un
+//!    `pointerleave` immédiat après chaque `pointerenter`, ce qui annule en
+//!    permanence les états CSS `:hover` et `:active`.
 //!
-//! Ce module sous-classe `Chrome_WidgetWin_0` sur le thread UI et, uniquement
-//! lorsque `Chrome_WidgetWin_1` est effectivement masquée par DWM (`cloaked != 0`),
-//! relaie les événements souris vers `Chrome_WidgetWin_1`. Sur les machines où
-//! `Chrome_WidgetWin_1` n'est pas masquée, aucun message n'est détourné.
+//! Ce module sous-classe `Chrome_WidgetWin_0` et, uniquement lorsque
+//! `Chrome_WidgetWin_1` est masquée par DWM (`cloaked != 0`) :
+//! - relaie les clics, mouvements et curseurs vers `Chrome_WidgetWin_1` ;
+//! - relaie la molette (`WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL`) vers le conteneur
+//!   scrollable sous le curseur ;
+//! - synchronise les attributs `data-mp-hover` / `data-mp-active` (et duplique
+//!   les sélecteurs CSS `:hover` / `:active` en mémoire) pour restaurer un
+//!   survol et un clic visuels fidèles à 60 Hz dans toute l'interface.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::Manager;
 
 type Hwnd = isize;
@@ -32,11 +38,20 @@ struct Point {
     y: i32,
 }
 
+#[repr(C)]
+struct TrackMouseEventStruct {
+    cb_size: u32,
+    dw_flags: u32,
+    hwnd_track: Hwnd,
+    dw_hover_time: u32,
+}
+
 const SUBCLASS_ID: usize = 0x4D50_5732; // "MPW2"
 const DWMWA_CLOAKED: u32 = 14;
 const SMTO_ABORTIFHUNG: u32 = 0x0002;
 const GW_CHILD: u32 = 5;
 const GW_HWNDNEXT: u32 = 2;
+const TME_LEAVE: u32 = 0x0000_0002;
 
 const WM_NCDESTROY: u32 = 0x0082;
 const WM_SETCURSOR: u32 = 0x0020;
@@ -57,6 +72,105 @@ const WM_XBUTTONDBLCLK: u32 = 0x020D;
 const WM_MOUSEHWHEEL: u32 = 0x020E;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
+/// Script JS injecté uniquement lorsque `Chrome_WidgetWin_1` est `DWMWA_CLOAKED`.
+/// Duplique en mémoire les sélecteurs `:hover` / `:active` vers `[data-mp-hover]` /
+/// `[data-mp-active]` pour conserver exactement la même cascade CSS, puis met à
+/// jour ces attributs sur la chaîne d'ancêtres sous le curseur.
+const HOVER_SHIM_JS: &str = r#"(()=>{
+  if(window.__mpHoverInit)return;
+  window.__mpHoverInit=true;
+  let sheetCount=-1;
+  const splitSel=(s)=>{
+    const out=[];let cur='';let d=0;
+    for(let i=0;i<s.length;i++){
+      const c=s[i];
+      if(c==='('||c==='[')d++;
+      else if(c===')'||c===']')d=Math.max(0,d-1);
+      if(c===','&&d===0){out.push(cur.trim());cur='';}
+      else cur+=c;
+    }
+    if(cur.trim())out.push(cur.trim());
+    return out;
+  };
+  const patchList=(rules)=>{
+    for(let i=0;i<rules.length;i++){
+      const r=rules[i];
+      if(r.cssRules){try{patchList(r.cssRules);}catch{}}
+      const st=r.selectorText;
+      if(!st||(!st.includes(':hover')&&!st.includes(':active')))continue;
+      if(st.includes('data-mp-hover')||st.includes('data-mp-active'))continue;
+      const parts=splitSel(st);
+      const next=[];
+      let changed=false;
+      for(const p of parts){
+        next.push(p);
+        if(p.includes(':hover')&&!p.includes(':not(:hover)')){
+          next.push(p.replace(/:hover/g,'[data-mp-hover]'));
+          changed=true;
+        }
+        if(p.includes(':active')&&!p.includes(':not(:active)')){
+          next.push(p.replace(/:active/g,'[data-mp-active]'));
+          changed=true;
+        }
+        if(p.includes(':hover')&&p.includes(':active')){
+          next.push(p.replace(/:hover/g,'[data-mp-hover]').replace(/:active/g,'[data-mp-active]'));
+          changed=true;
+        }
+      }
+      if(changed){try{r.selectorText=next.join(', ');}catch{}}
+    }
+  };
+  const ensurePatched=()=>{
+    const n=document.styleSheets.length;
+    if(n===sheetCount)return;
+    sheetCount=n;
+    for(let i=0;i<n;i++){
+      try{patchList(document.styleSheets[i].cssRules);}catch{}
+    }
+  };
+  let prevHover=[];
+  let prevActive=[];
+  let lastX=-1,lastY=-1;
+  const applyChain=(attr,prev,target)=>{
+    const next=[];
+    let cur=target;
+    while(cur&&cur.nodeType===1){next.push(cur);cur=cur.parentElement;}
+    const nextSet=new Set(next);
+    for(const el of prev){if(!nextSet.has(el))el.removeAttribute(attr);}
+    for(const el of next){if(!el.hasAttribute(attr))el.setAttribute(attr,'');}
+    return next;
+  };
+  window.__mpSetHover=(px,py)=>{
+    ensurePatched();
+    lastX=px;lastY=py;
+    if(px<0||py<0){
+      for(const el of prevHover)el.removeAttribute('data-mp-hover');
+      prevHover=[];
+      for(const el of prevActive)el.removeAttribute('data-mp-active');
+      prevActive=[];
+      return;
+    }
+    const d=window.devicePixelRatio||1;
+    const el=document.elementFromPoint(px/d,py/d);
+    prevHover=applyChain('data-mp-hover',prevHover,el);
+  };
+  window.__mpSetActive=(down,px,py)=>{
+    ensurePatched();
+    if(!down){
+      for(const el of prevActive)el.removeAttribute('data-mp-active');
+      prevActive=[];
+      return;
+    }
+    const x=px>=0?px:lastX;
+    const y=py>=0?py:lastY;
+    if(x<0||y<0)return;
+    const d=window.devicePixelRatio||1;
+    const el=document.elementFromPoint(x/d,y/d);
+    prevActive=applyChain('data-mp-active',prevActive,el);
+  };
+  ensurePatched();
+})();"#;
+
 #[link(name = "user32")]
 extern "system" {
     fn GetWindow(hwnd: Hwnd, cmd: u32) -> Hwnd;
@@ -74,6 +188,7 @@ extern "system" {
     fn MapWindowPoints(from: Hwnd, to: Hwnd, pts: *mut Point, count: u32) -> i32;
     fn ScreenToClient(hwnd: Hwnd, pt: *mut Point) -> Bool;
     fn IsWindow(hwnd: Hwnd) -> Bool;
+    fn TrackMouseEvent(tme: *mut TrackMouseEventStruct) -> Bool;
 }
 
 #[link(name = "comctl32")]
@@ -89,7 +204,10 @@ extern "system" {
 }
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+static SHIM_SENT: AtomicBool = AtomicBool::new(false);
+static TRACKING_LEAVE: AtomicBool = AtomicBool::new(false);
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+static LAST_HOVER_EVAL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 fn class_name(hwnd: Hwnd) -> String {
     let mut buf = [0_u16; 128];
@@ -140,6 +258,49 @@ fn map_client_lparam(from: Hwnd, to: Hwnd, lp: Lparam) -> Lparam {
     ((pt.y as u16 as usize) << 16 | (pt.x as u16 as usize)) as Lparam
 }
 
+fn unpack_client_xy(lp: Lparam) -> (i32, i32) {
+    let x = (lp as usize & 0xFFFF) as u16 as i16 as i32;
+    let y = ((lp as usize >> 16) & 0xFFFF) as u16 as i16 as i32;
+    (x, y)
+}
+
+fn ensure_shim(window: &tauri::WebviewWindow) {
+    if !SHIM_SENT.swap(true, Ordering::SeqCst) {
+        let _ = window.eval(HOVER_SHIM_JS);
+    }
+}
+
+fn eval_hover_at(x: i32, y: i32, force: bool) {
+    if !force {
+        let cell = LAST_HOVER_EVAL.get_or_init(|| Mutex::new(None));
+        if let Ok(mut guard) = cell.lock() {
+            let now = Instant::now();
+            if let Some(prev) = *guard {
+                if now.duration_since(prev) < Duration::from_millis(16) {
+                    return;
+                }
+            }
+            *guard = Some(now);
+        }
+    }
+    if let Some(window) = APP_HANDLE.get().and_then(|h| h.get_webview_window("main")) {
+        ensure_shim(&window);
+        let script = format!("window.__mpSetHover&&window.__mpSetHover({x},{y});");
+        let _ = window.eval(&script);
+    }
+}
+
+fn eval_active(down: bool, x: i32, y: i32) {
+    if let Some(window) = APP_HANDLE.get().and_then(|h| h.get_webview_window("main")) {
+        ensure_shim(&window);
+        let script = format!(
+            "window.__mpSetActive&&window.__mpSetActive({},{x},{y});",
+            if down { "true" } else { "false" }
+        );
+        let _ = window.eval(&script);
+    }
+}
+
 unsafe extern "system" fn subclass_proc(
     hwnd: Hwnd,
     msg: u32,
@@ -151,6 +312,7 @@ unsafe extern "system" fn subclass_proc(
     if msg == WM_NCDESTROY {
         RemoveWindowSubclass(hwnd, subclass_proc, id);
         INSTALLED.store(false, Ordering::SeqCst);
+        TRACKING_LEAVE.store(false, Ordering::SeqCst);
         return DefSubclassProc(hwnd, msg, wp, lp);
     }
 
@@ -193,8 +355,7 @@ unsafe extern "system" fn subclass_proc(
                     if is_screen_mouse {
                         let raw_delta = ((wp >> 16) & 0xFFFF) as u16 as i16 as f64;
                         let px = (raw_delta / 120.0) * 100.0;
-                        let sx = (lp as usize & 0xFFFF) as u16 as i16 as i32;
-                        let sy = ((lp as usize >> 16) & 0xFFFF) as u16 as i16 as i32;
+                        let (sx, sy) = unpack_client_xy(lp);
                         let mut pt = Point { x: sx, y: sy };
                         ScreenToClient(hwnd, &mut pt);
                         let (dx, dy) = if msg == WM_MOUSEHWHEEL {
@@ -202,7 +363,9 @@ unsafe extern "system" fn subclass_proc(
                         } else {
                             (0.0, -px)
                         };
-                        if let Some(window) = APP_HANDLE.get().and_then(|h| h.get_webview_window("main")) {
+                        if let Some(window) =
+                            APP_HANDLE.get().and_then(|h| h.get_webview_window("main"))
+                        {
                             let script = format!(
                                 "(()=>{{const d=window.devicePixelRatio||1;let el=document.elementFromPoint({x}/d,{y}/d);while(el){{const s=getComputedStyle(el);const sy={dy}!==0&&(s.overflowY==='auto'||s.overflowY==='scroll'||s.overflowY==='overlay')&&el.scrollHeight>el.clientHeight;const sx={dx}!==0&&(s.overflowX==='auto'||s.overflowX==='scroll'||s.overflowX==='overlay')&&el.scrollWidth>el.clientWidth;if(sy||sx){{el.scrollBy({dx},{dy});return;}}el=el.parentElement;}}window.scrollBy({dx},{dy});}})();",
                                 x = pt.x,
@@ -214,6 +377,32 @@ unsafe extern "system" fn subclass_proc(
                             return 0;
                         }
                     }
+
+                    if msg == WM_MOUSEMOVE {
+                        if !TRACKING_LEAVE.swap(true, Ordering::Relaxed) {
+                            let mut tme = TrackMouseEventStruct {
+                                cb_size: std::mem::size_of::<TrackMouseEventStruct>() as u32,
+                                dw_flags: TME_LEAVE,
+                                hwnd_track: hwnd,
+                                dw_hover_time: 0,
+                            };
+                            let _ = TrackMouseEvent(&mut tme);
+                        }
+                        let (x, y) = unpack_client_xy(lp);
+                        eval_hover_at(x, y, false);
+                    } else if msg == WM_MOUSELEAVE {
+                        TRACKING_LEAVE.store(false, Ordering::Relaxed);
+                        eval_hover_at(-1, -1, true);
+                    } else if msg == WM_LBUTTONDOWN {
+                        let (x, y) = unpack_client_xy(lp);
+                        eval_hover_at(x, y, true);
+                        eval_active(true, x, y);
+                    } else if msg == WM_LBUTTONUP {
+                        let (x, y) = unpack_client_xy(lp);
+                        eval_active(false, x, y);
+                        eval_hover_at(x, y, true);
+                    }
+
                     let mapped_lp = if is_client_mouse {
                         map_client_lparam(hwnd, w1, lp)
                     } else {
