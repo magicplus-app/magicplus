@@ -276,26 +276,34 @@ export function ChatView({
       )}
 
       {/* Zone des messages */}
-      <section className="flex min-w-0 flex-1 flex-col bg-[var(--mp-canvas)]">
+      <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--mp-canvas)]">
         {!active ? (
-          <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
-            <Mascot pose={conversations.length === 0 ? "wave" : "idea"} size={104} className="mb-3" />
-            <h2 className="text-[16px] font-semibold text-[var(--mp-ink)]">
-              {conversations.length === 0
-                ? "Aucune discussion pour le moment"
-                : "Choisissez une discussion"}
-            </h2>
-            <p className="mt-1 max-w-sm text-[13.5px] text-[var(--mp-muted)]">
-              Ouvrez un message privé avec un ami ou créez un groupe chiffré de bout en bout.
-            </p>
-            <div className="mt-5 flex items-center gap-2">
-              <Button size="sm" onPress={() => setNewGroupOpen(true)}>
-                <Plus className="h-4 w-4" />
-                Nouveau groupe
-              </Button>
-              <Button size="sm" variant="outline" onPress={onGoToFriends}>
-                Voir mes amis
-              </Button>
+          <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden px-8 text-center">
+            <img
+              src="/bg-home.jpg"
+              alt=""
+              aria-hidden="true"
+              className="mp-home-bg pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-right"
+            />
+            <div className="relative z-10 flex flex-col items-center">
+              <Mascot pose={conversations.length === 0 ? "wave" : "idea"} size={104} className="mb-3" />
+              <h2 className="text-[16px] font-semibold text-[var(--mp-ink)]">
+                {conversations.length === 0
+                  ? "Aucune discussion pour le moment"
+                  : "Choisissez une discussion"}
+              </h2>
+              <p className="mt-1 max-w-sm text-[13.5px] text-[var(--mp-muted)]">
+                Ouvrez un message privé avec un ami ou créez un groupe chiffré de bout en bout.
+              </p>
+              <div className="mt-5 flex items-center gap-2">
+                <Button size="sm" onPress={() => setNewGroupOpen(true)}>
+                  <Plus className="h-4 w-4" />
+                  Nouveau groupe
+                </Button>
+                <Button size="sm" variant="outline" onPress={onGoToFriends}>
+                  Voir mes amis
+                </Button>
+              </div>
             </div>
           </div>
         ) : (

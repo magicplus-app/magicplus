@@ -504,6 +504,22 @@
   }
 }
 
+/* Fond d'accueil subtil de la page Discussions (sans discussion ouverte) */
+.mp-home-bg {
+  opacity: 0.09;
+  filter: invert(1);
+  mix-blend-mode: multiply;
+  mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 28%, black 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 28%, black 100%);
+}
+
+[data-theme="dark"] .mp-home-bg,
+.dark .mp-home-bg {
+  opacity: 0.38;
+  filter: none;
+  mix-blend-mode: screen;
+}
+
 .search-field__group,
 .select__trigger {
   background-color: var(--field-background) !important;
