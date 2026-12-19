@@ -416,7 +416,7 @@ export function SettingsModal({
             ) : (
               filteredGroups.map((group) => (
                 <div key={group.label} className="space-y-0.5">
-                  <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--mp-muted)]">
+                  <p className="px-2.5 pb-1 text-[11.5px] font-medium text-[var(--mp-muted)]">
                     {group.label}
                   </p>
                   {group.items.map((item) => {

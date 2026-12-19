@@ -343,7 +343,7 @@ export function FriendsView({
               </form>
 
               <div>
-                <p className="mb-2 text-[12px] font-semibold uppercase tracking-[0.03em] text-[var(--mp-muted)]">
+                <p className="mb-2 text-[12.5px] font-medium text-[var(--mp-muted)]">
                   Résultats · {social.search.length}
                 </p>
                 {social.search.length === 0
@@ -389,7 +389,7 @@ export function FriendsView({
               {/* En ligne */}
               {tab === "online" && (
                 <div>
-                  <p className="mb-2 text-[12px] font-semibold uppercase tracking-[0.03em] text-[var(--mp-muted)]">
+                  <p className="mb-2 text-[12.5px] font-medium text-[var(--mp-muted)]">
                     En ligne · {filteredOnline.length}
                   </p>
                   {filteredOnline.length === 0
@@ -418,7 +418,7 @@ export function FriendsView({
               {/* Tous */}
               {tab === "all" && (
                 <div>
-                  <p className="mb-2 text-[12px] font-semibold uppercase tracking-[0.03em] text-[var(--mp-muted)]">
+                  <p className="mb-2 text-[12.5px] font-medium text-[var(--mp-muted)]">
                     Tous les amis · {filteredAll.length}
                   </p>
                   {filteredAll.length === 0
@@ -455,7 +455,7 @@ export function FriendsView({
                     <>
                       {filteredIncoming.length > 0 && (
                         <div>
-                          <p className="mb-2 text-[12px] font-semibold uppercase tracking-[0.03em] text-[var(--mp-muted)]">
+                          <p className="mb-2 text-[12.5px] font-medium text-[var(--mp-muted)]">
                             Reçues · {filteredIncoming.length}
                           </p>
                           {filteredIncoming.map(renderPendingOrSearchRow)}
@@ -463,7 +463,7 @@ export function FriendsView({
                       )}
                       {filteredOutgoing.length > 0 && (
                         <div>
-                          <p className="mb-2 text-[12px] font-semibold uppercase tracking-[0.03em] text-[var(--mp-muted)]">
+                          <p className="mb-2 text-[12.5px] font-medium text-[var(--mp-muted)]">
                             Envoyées · {filteredOutgoing.length}
                           </p>
                           {filteredOutgoing.map(renderPendingOrSearchRow)}
