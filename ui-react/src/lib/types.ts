@@ -1,4 +1,4 @@
-export type PageId = "chat" | "friends" | "network" | "transfers" | "clipboard";
+export type PageId = "chat" | "friends" | "transfers" | "clipboard";
 
 export type PresenceKind = "online" | "idle" | "dnd" | "invisible";
 

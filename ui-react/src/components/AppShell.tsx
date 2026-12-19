@@ -7,7 +7,6 @@ import {
   Settings,
   Sidebar,
   Users,
-  Wifi,
 } from "./Icons";
 import type { AccountInfo, PageId, PresenceKind } from "../lib/types";
 import { AvatarWithStatus } from "./AvatarWithStatus";
@@ -21,7 +20,6 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: "chat", label: "Discussions", icon: MessageSquare, animClass: "mp-ico-chat" },
   { id: "friends", label: "Amis", icon: Users, animClass: "mp-ico-friends" },
-  { id: "network", label: "Réseau", icon: Wifi, animClass: "mp-ico-network" },
   { id: "transfers", label: "Transferts", icon: ArrowLeftRight, animClass: "mp-ico-transfers" },
   { id: "clipboard", label: "Presse-papiers", icon: ClipboardList, animClass: "mp-ico-clipboard" },
 ];
@@ -117,7 +115,7 @@ export function AppShell({
           >
             <button
               type="button"
-              onClick={() => onNavigate("network")}
+              onClick={() => onNavigate("chat")}
               className="flex min-w-0 items-center gap-2.5 rounded-[8px] text-left outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45"
               aria-label={`MagicPlus (${statusLine})`}
             >

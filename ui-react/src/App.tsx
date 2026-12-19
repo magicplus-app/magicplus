@@ -5,7 +5,6 @@ import { AppShell } from "./components/AppShell";
 import { LoginView } from "./components/LoginView";
 import { ChatView } from "./components/ChatView";
 import { FriendsView } from "./components/FriendsView";
-import { NetworkView } from "./components/NetworkView";
 import { TransfersView } from "./components/TransfersView";
 import { ClipboardView } from "./components/ClipboardView";
 import { SettingsModal } from "./components/SettingsView";
@@ -290,37 +289,6 @@ export function App() {
         />
       )}
 
-      {page === "network" && (
-        <NetworkView
-          snapshot={snapshot}
-          busy={netBusy}
-          onRefresh={() => {
-            setNetBusy(true);
-            void transport
-              .refreshNetwork()
-              .then(() => {
-                showToast("Réseau actualisé");
-                return reload(transport, activeConvId);
-              })
-              .catch((e) => showToast(e instanceof Error ? e.message : "Erreur réseau"))
-              .finally(() => setNetBusy(false));
-          }}
-          onAllowFirewall={() => void runAction(() => transport.allowFirewall())}
-          onTrust={(id) => void runAction(() => transport.trustPeer(id), "Appareil associé")}
-          onForget={(id) => void runAction(() => transport.forgetPeer(id), "Appareil oublié")}
-          onChatPeer={(id) => {
-            void transport
-              .openDirectPeer(id)
-              .then((cid) => {
-                setActiveConvId(cid);
-                setPage("chat");
-                return reload(transport, cid);
-              })
-              .catch((e) => showToast(e instanceof Error ? e.message : "Ouverture impossible"));
-          }}
-        />
-      )}
-
       {page === "transfers" && (
         <TransfersView
           transfers={snapshot.transfers}
@@ -388,7 +356,32 @@ export function App() {
         onCopyText={(text, label) =>
           void runAction(() => transport.copyText(text), label ?? "Copié")
         }
-        onOpenNetwork={() => setPage("network")}
+        netBusy={netBusy}
+        onRefreshNetwork={() => {
+          setNetBusy(true);
+          void transport
+            .refreshNetwork()
+            .then(() => {
+              showToast("Réseau actualisé");
+              return reload(transport, activeConvId);
+            })
+            .catch((e) => showToast(e instanceof Error ? e.message : "Erreur réseau"))
+            .finally(() => setNetBusy(false));
+        }}
+        onAllowFirewall={() => void runAction(() => transport.allowFirewall())}
+        onTrustPeer={(id) => void runAction(() => transport.trustPeer(id), "Appareil associé")}
+        onForgetPeer={(id) => void runAction(() => transport.forgetPeer(id), "Appareil oublié")}
+        onChatPeer={(id) => {
+          void transport
+            .openDirectPeer(id)
+            .then((cid) => {
+              setSettingsOpen(false);
+              setActiveConvId(cid);
+              setPage("chat");
+              return reload(transport, cid);
+            })
+            .catch((e) => showToast(e instanceof Error ? e.message : "Ouverture impossible"));
+        }}
         onLogout={async () => {
           await runAction(() => transport.logout());
         }}
