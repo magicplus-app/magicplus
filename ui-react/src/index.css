@@ -531,6 +531,13 @@
   opacity: 1;
 }
 
+/* Carte profil façon Discord sans padding parasite du Popover HeroUI */
+.mp-profile-popover,
+.mp-profile-dialog {
+  padding: 0 !important;
+  overflow: visible !important;
+}
+
 .search-field__group,
 .select__trigger {
   background-color: var(--field-background) !important;

@@ -3,6 +3,7 @@ import { Button, Popover, Tabs, Tooltip } from "@heroui/react";
 import {
   ArrowLeftRight,
   Check,
+  ChevronRight,
   ClipboardList,
   Copy,
   LogOut,
@@ -31,13 +32,54 @@ const NAV_ITEMS: Array<{
 const PRESENCE_OPTIONS: Array<{
   value: PresenceKind;
   label: string;
-  dot: string;
+  hint?: string;
 }> = [
-  { value: "online", label: "En ligne", dot: "bg-[var(--mp-lan)]" },
-  { value: "idle", label: "Inactif", dot: "bg-[var(--mp-warning)]" },
-  { value: "dnd", label: "Ne pas déranger", dot: "bg-[var(--mp-danger)]" },
-  { value: "invisible", label: "Invisible", dot: "bg-zinc-400" },
+  { value: "online", label: "En ligne" },
+  { value: "idle", label: "Inactif" },
+  {
+    value: "dnd",
+    label: "Ne pas déranger",
+    hint: "Vous ne recevrez aucune notification.",
+  },
+  {
+    value: "invisible",
+    label: "Invisible",
+    hint: "Vous apparaîtrez hors ligne.",
+  },
 ];
+
+function StatusGlyph({ status, size = 12 }: { status: PresenceKind; size?: number }) {
+  if (status === "online") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
+        <circle cx="6" cy="6" r="5.5" fill="var(--mp-lan)" />
+      </svg>
+    );
+  }
+  if (status === "idle") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
+        <path
+          fill="var(--mp-warning)"
+          d="M6.4 0.6A5.4 5.4 0 1 0 11.4 7.7A4.1 4.1 0 0 1 6.4 0.6Z"
+        />
+      </svg>
+    );
+  }
+  if (status === "dnd") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
+        <circle cx="6" cy="6" r="5.5" fill="var(--mp-danger)" />
+        <rect x="2.75" y="5" width="6.5" height="2" rx="1" fill="var(--overlay)" />
+      </svg>
+    );
+  }
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
+      <circle cx="6" cy="6" r="4.25" fill="none" stroke="var(--mp-muted)" strokeWidth="2.1" />
+    </svg>
+  );
+}
 
 const COLLAPSE_KEY = "mp-sidebar-collapsed";
 
@@ -306,18 +348,21 @@ export function AppShell({
               )}
             </Button>
             <Popover.Content
-              placement="right bottom"
+              placement="top start"
               offset={10}
-              className="w-[272px] overflow-hidden rounded-[12px] border border-[var(--border-tertiary)] bg-[var(--overlay)] p-0 shadow-[var(--overlay-shadow)]"
+              className="mp-profile-popover w-[276px] overflow-visible rounded-[12px] border border-[var(--border-tertiary)] bg-[var(--overlay)] p-0 shadow-[var(--overlay-shadow)]"
             >
-              <Popover.Dialog className="outline-none">
-                {/* Bandeau sobre */}
-                <div className="h-14 w-full bg-gradient-to-br from-[var(--surface-tertiary)] to-[var(--surface-secondary)]" />
+              <Popover.Dialog className="mp-profile-dialog p-0 outline-none">
+                {/* Bandeau sobre bord à bord */}
+                <div className="h-[60px] w-full rounded-t-[11px] bg-gradient-to-br from-[var(--surface-tertiary)] to-[var(--surface-secondary)]" />
 
                 <div className="px-3.5 pb-3.5">
-                  {/* Avatar superposé */}
-                  <div className="-mt-7 mb-2.5 flex items-end justify-between gap-2">
-                    <div className="rounded-full bg-[var(--overlay)] p-1">
+                  {/* Avatar superposé bien rond */}
+                  <div className="-mt-8 mb-2.5 flex items-end justify-between gap-2">
+                    <div
+                      className="rounded-full bg-[var(--overlay)]"
+                      style={{ boxShadow: "0 0 0 4px var(--overlay)" }}
+                    >
                       <AvatarWithStatus
                         name={account.displayName || account.username}
                         initials={initials}
@@ -329,7 +374,7 @@ export function AppShell({
                       />
                     </div>
                     {account.isDiscord && (
-                      <span className="mb-1 rounded-[6px] border border-[var(--border-secondary)] bg-[var(--surface-secondary)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--mp-muted)]">
+                      <span className="mb-0.5 rounded-[6px] border border-[var(--border-secondary)] bg-[var(--surface-secondary)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--mp-muted)]">
                         Discord
                       </span>
                     )}
@@ -365,60 +410,83 @@ export function AppShell({
                     Modifier le profil
                   </Button>
 
-                  {/* Actions regroupées façon Discord simplifié */}
-                  <div className="mt-3 overflow-hidden rounded-[9px] border border-[var(--border-secondary)] bg-[var(--surface-secondary)] p-1">
-                    <button
-                      type="button"
-                      onClick={() => setStatusOpen((v) => !v)}
-                      className="flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors hover:bg-[var(--mp-rail-hover)]"
+                  {/* Actions regroupées façon Discord */}
+                  <div className="mt-3 rounded-[9px] border border-[var(--border-secondary)] bg-[var(--surface-secondary)] p-1">
+                    {/* Ligne statut avec sous-menu latéral façon Discord */}
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setStatusOpen(true)}
+                      onMouseLeave={() => setStatusOpen(false)}
                     >
-                      <span className="flex items-center gap-2.5">
-                        <span
-                          className={`h-2.5 w-2.5 rounded-full ${
-                            PRESENCE_OPTIONS.find((o) => o.value === presence)?.dot ??
-                            "bg-[var(--mp-muted)]"
-                          }`}
-                        />
-                        <span>
-                          {PRESENCE_OPTIONS.find((o) => o.value === presence)?.label ?? "En ligne"}
+                      <button
+                        type="button"
+                        onClick={() => setStatusOpen((v) => !v)}
+                        aria-expanded={statusOpen}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors ${
+                          statusOpen ? "bg-[var(--mp-rail-hover)]" : "hover:bg-[var(--mp-rail-hover)]"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <StatusGlyph status={presence} size={12} />
+                          <span>
+                            {PRESENCE_OPTIONS.find((o) => o.value === presence)?.label ?? "En ligne"}
+                          </span>
                         </span>
-                      </span>
-                      <span className="text-[11px] text-[var(--mp-muted)]">
-                        {statusOpen ? "Masquer" : "Changer"}
-                      </span>
-                    </button>
+                        <ChevronRight size={14} className="text-[var(--mp-muted)]" />
+                      </button>
 
-                    {statusOpen && (
-                      <div className="mt-0.5 flex flex-col gap-0.5 border-t border-[var(--mp-hairline)] pt-1">
-                        {PRESENCE_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => {
-                              onPresenceChange(opt.value);
-                              setStatusOpen(false);
-                            }}
-                            className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
-                              presence === opt.value
-                                ? "bg-[var(--mp-rail-active)] font-medium text-[var(--mp-ink)]"
-                                : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
-                            }`}
-                          >
-                            <span className="flex items-center gap-2.5">
-                              <span className={`h-2 w-2 rounded-full ${opt.dot}`} />
-                              <span>{opt.label}</span>
-                            </span>
-                            {presence === opt.value && <Check size={13} />}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                      {statusOpen && (
+                        <div className="absolute bottom-0 left-full z-50 pl-2">
+                          <div className="w-[232px] rounded-[10px] border border-[var(--border-tertiary)] bg-[var(--overlay)] p-1.5 shadow-[var(--overlay-shadow)]">
+                            {PRESENCE_OPTIONS.map((opt) => {
+                              const selected = presence === opt.value;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() => {
+                                    onPresenceChange(opt.value);
+                                    setStatusOpen(false);
+                                  }}
+                                  className={`flex w-full cursor-pointer items-start justify-between gap-2 rounded-[7px] px-2.5 py-2 text-left transition-colors ${
+                                    selected
+                                      ? "bg-[var(--mp-rail-active)] text-[var(--mp-ink)]"
+                                      : "text-[var(--mp-ink)] hover:bg-[var(--mp-rail-hover)]"
+                                  }`}
+                                >
+                                  <span className="flex min-w-0 items-start gap-2.5">
+                                    <span className="mt-0.5 flex shrink-0 items-center">
+                                      <StatusGlyph status={opt.value} size={12} />
+                                    </span>
+                                    <span className="min-w-0">
+                                      <span className="block text-[13px] font-medium leading-tight">
+                                        {opt.label}
+                                      </span>
+                                      {opt.hint && (
+                                        <span className="mt-0.5 block text-[11px] leading-snug text-[var(--mp-muted)]">
+                                          {opt.hint}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </span>
+                                  {selected && (
+                                    <Check size={14} className="mt-0.5 shrink-0 text-[var(--mp-ink)]" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="my-1 border-t border-[var(--mp-hairline)]" />
 
                     {onCopyHandle && (
                       <button
                         type="button"
                         onClick={onCopyHandle}
-                        className="mt-0.5 flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors hover:bg-[var(--mp-rail-hover)]"
+                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors hover:bg-[var(--mp-rail-hover)]"
                       >
                         <Copy size={14} className="text-[var(--mp-muted)]" />
                         <span>Copier le pseudo</span>
@@ -429,7 +497,7 @@ export function AppShell({
                       <button
                         type="button"
                         onClick={onLogout}
-                        className="mt-0.5 flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-danger-ink)] transition-colors hover:bg-[var(--mp-danger-soft)]"
+                        className="mt-0.5 flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-danger-ink)] transition-colors hover:bg-[var(--mp-danger-soft)]"
                       >
                         <LogOut size={14} />
                         <span>Se déconnecter</span>

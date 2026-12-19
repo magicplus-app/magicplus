@@ -65,9 +65,9 @@ export function AvatarWithStatus({
 }) {
   const effective: PresenceKind | "offline" = presence ?? (online ? "online" : "offline");
   const avatar = (
-    <Avatar size={size} className="shrink-0">
-      {src ? <Avatar.Image src={src} alt={name} /> : null}
-      <Avatar.Fallback className={`font-semibold text-[11px] ${toneFor(name)}`}>
+    <Avatar size={size} className="shrink-0 rounded-full">
+      {src ? <Avatar.Image src={src} alt={name} className="rounded-full object-cover" /> : null}
+      <Avatar.Fallback className={`rounded-full font-semibold text-[11px] ${toneFor(name)}`}>
         {initials.slice(0, 2).toUpperCase()}
       </Avatar.Fallback>
     </Avatar>
