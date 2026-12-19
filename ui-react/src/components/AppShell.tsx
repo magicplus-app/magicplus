@@ -122,7 +122,7 @@ export function AppShell({
               aria-label={`MagicPlus (${statusLine})`}
             >
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-[var(--mp-ink)] text-[var(--mp-canvas)]">
-                <MagicPlusLogo size={18} />
+                <MagicPlusLogo size={18} animated={directLanCount === 0 && !relayConnected} />
               </span>
               {!collapsed && (
                 <div className="min-w-0">

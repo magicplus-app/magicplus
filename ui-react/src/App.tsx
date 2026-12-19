@@ -101,8 +101,8 @@ export function App() {
 
   if (!snapshot || !transport) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-[var(--mp-rail)] text-[var(--mp-ink)]">
-        <MagicPlusLogo animated size={44} />
+      <div className="flex h-full w-full items-center justify-center bg-[var(--mp-canvas)] text-[var(--mp-ink)]">
+        <MagicPlusLogo animated size={52} />
       </div>
     );
   }

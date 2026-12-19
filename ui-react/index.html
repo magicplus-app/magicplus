@@ -11,9 +11,81 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <style>
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        background: #0b0b0b;
+        color: #e0e0e0;
+      }
+      @media (prefers-color-scheme: light) {
+        html,
+        body,
+        #root {
+          background: #f9f9f9;
+          color: #171717;
+        }
+      }
+      .mp-boot-splash {
+        display: flex;
+        height: 100%;
+        width: 100%;
+        align-items: center;
+        justify-content: center;
+      }
+      @keyframes mp-boot-trace {
+        0% {
+          stroke-dashoffset: 310;
+          fill-opacity: 0;
+        }
+        42% {
+          stroke-dashoffset: 0;
+          fill-opacity: 0;
+        }
+        58%,
+        78% {
+          stroke-dashoffset: 0;
+          fill-opacity: 1;
+        }
+        100% {
+          stroke-dashoffset: -310;
+          fill-opacity: 0;
+        }
+      }
+      .mp-boot-piece {
+        fill: currentColor;
+        fill-opacity: 0;
+        stroke: currentColor;
+        stroke-width: 4;
+        stroke-linejoin: miter;
+        stroke-dasharray: 310;
+        stroke-dashoffset: 310;
+        animation: mp-boot-trace 2.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+      }
+      .mp-boot-piece-b {
+        animation-delay: 0.16s;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .mp-boot-piece {
+          animation: none;
+          stroke-dashoffset: 0;
+          fill-opacity: 1;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="mp-boot-splash" aria-label="Chargement de MagicPlus">
+        <svg width="52" height="52" viewBox="-4 -4 108 108" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path class="mp-boot-piece" d="M0 0H60V30H30V70L0 100Z" />
+          <path class="mp-boot-piece mp-boot-piece-b" d="M100 100H40V70H70V30L100 0Z" />
+        </svg>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
