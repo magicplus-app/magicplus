@@ -1,5 +1,5 @@
 import { Button } from "@heroui/react";
-import { ClipboardCopy, Send } from "lucide-react";
+import { ClipboardCopy, Send } from "./Icons";
 import type { ClipboardState } from "../lib/types";
 
 export function ClipboardView({
@@ -35,7 +35,7 @@ export function ClipboardView({
               Dernier texte reçu
             </h2>
             {clipboard ? (
-              <div className="rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-4">
+              <div className="rounded-[10px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-4">
                 <div className="mb-2 flex items-center justify-between gap-3">
                   <span className="text-[12px] text-[var(--mp-muted)]">
                     Reçu de {clipboard.from}
@@ -50,7 +50,7 @@ export function ClipboardView({
                 </pre>
               </div>
             ) : (
-              <div className="rounded-xl border border-dashed border-[var(--mp-hairline)] px-5 py-10 text-center">
+              <div className="rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-5 py-10 text-center">
                 <p className="text-[13.5px] font-medium text-[var(--mp-ink)]">
                   Aucun texte reçu pour l'instant
                 </p>

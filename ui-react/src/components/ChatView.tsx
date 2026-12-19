@@ -31,7 +31,7 @@ import {
   MessageSquarePlus,
   X,
   FileText,
-} from "lucide-react";
+} from "./Icons";
 import type { ChatMessage, ConversationSummary, SocialUser } from "../lib/types";
 import { AvatarWithStatus } from "./AvatarWithStatus";
 
@@ -180,7 +180,7 @@ export function ChatView({
               {conv.preview || "Aucun message"}
             </span>
             {conv.unread > 0 && (
-              <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--mp-signal)] px-1.5 text-[10.5px] font-semibold text-white">
+              <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[6px] bg-[var(--mp-signal)] px-1.5 text-[10.5px] font-semibold text-white">
                 {conv.unread}
               </span>
             )}
@@ -271,7 +271,7 @@ export function ChatView({
       <section className="flex min-w-0 flex-1 flex-col bg-[var(--mp-canvas)]">
         {!active ? (
           <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
-            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--mp-rail)] text-[var(--mp-muted)]">
+            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-[10px] bg-[var(--mp-rail)] text-[var(--mp-muted)]">
               <MessageSquarePlus className="h-5 w-5" />
             </div>
             <h2 className="text-[16px] font-semibold text-[var(--mp-ink)]">
@@ -488,7 +488,7 @@ export function ChatView({
                                   key={r.emoji}
                                   type="button"
                                   onClick={() => void onReact(active.id, msg.id, r.emoji)}
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] transition-colors ${
+                                  className={`inline-flex items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[12px] transition-colors ${
                                     r.mine
                                       ? "border-[var(--mp-signal)]/40 bg-[var(--mp-signal-soft)] text-[var(--mp-signal)]"
                                       : "border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-ink)] hover:bg-[var(--mp-rail-hover)]"
@@ -646,7 +646,7 @@ export function ChatView({
                   </div>
                 )}
 
-                <div className="flex items-end gap-2 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-2 focus-within:border-[var(--mp-signal)] focus-within:ring-2 focus-within:ring-[var(--mp-signal)]/15">
+                <div className="flex items-end gap-2 rounded-[10px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-2 focus-within:border-[var(--mp-signal)] focus-within:ring-2 focus-within:ring-[var(--mp-signal)]/15">
                   <Button
                     size="sm"
                     isIconOnly

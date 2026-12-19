@@ -1,5 +1,5 @@
 import { Button, Chip } from "@heroui/react";
-import { Wifi, Lock, RefreshCw } from "lucide-react";
+import { Wifi, Lock, RefreshCw } from "./Icons";
 import type { RelayStatus } from "../lib/types";
 import { MagicPlusMark } from "./MagicPlusLogo";
 
@@ -19,8 +19,8 @@ export function LoginView({
   onRetry: () => void;
 }) {
   return (
-    <div className="flex h-full w-full items-center justify-center bg-[var(--mp-rail)] px-6">
-      <div className="w-full max-w-[400px] rounded-2xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-8">
+    <div className="flex h-full w-full items-center justify-center bg-[var(--mp-frame)] px-6">
+      <div className="w-full max-w-[400px] rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-8 shadow-[var(--mp-dock-shadow)]">
         {/* Identité */}
         <div className="flex items-center gap-3">
           <MagicPlusMark size={40} animated={busy} />
@@ -67,8 +67,7 @@ export function LoginView({
         {/* Bouton principal */}
         <Button
           size="lg"
-          className="mt-6 w-full font-semibold text-white"
-          style={{ backgroundColor: "#5865F2" }}
+          className="mp-btn-discord mt-6 w-full font-semibold text-white"
           isDisabled={busy || !relay.url}
           isPending={busy}
           onPress={onLogin}

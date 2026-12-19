@@ -24,7 +24,7 @@ import {
   FolderOpen,
   FolderSearch,
   Forward,
-  Image as ImageIcon,
+  ImageIcon,
   LayoutGrid,
   List,
   MessageSquare,
@@ -35,7 +35,7 @@ import {
   Trash2,
   Upload,
   X,
-} from "lucide-react";
+} from "./Icons";
 import type {
   ConversationSummary,
   FileCategory,
@@ -505,7 +505,7 @@ export function TransfersView({
     return (
       <div
         key={f.id}
-        className="group flex flex-col overflow-hidden rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] transition-colors hover:border-[var(--mp-muted)]/50"
+        className="group flex flex-col overflow-hidden rounded-[10px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] transition-colors hover:border-[var(--mp-muted)]/50"
       >
         <button
           type="button"
@@ -710,7 +710,7 @@ export function TransfersView({
                 onSendFiles(targetPeerIds);
               }
             }}
-            className="flex cursor-pointer flex-wrap items-center justify-between gap-4 rounded-xl border border-dashed border-[var(--mp-hairline)] bg-[var(--mp-rail)]/65 px-5 py-4 transition-colors hover:border-[var(--mp-signal)]/60 hover:bg-[var(--mp-signal-soft)]/40"
+            className="flex cursor-pointer flex-wrap items-center justify-between gap-4 rounded-[10px] border border-dashed border-[var(--mp-hairline)] bg-[var(--mp-rail)]/65 px-5 py-4 transition-colors hover:border-[var(--mp-signal)]/60 hover:bg-[var(--mp-signal-soft)]/40"
           >
             <div className="flex items-center gap-3.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-ink)]">
@@ -847,7 +847,7 @@ export function TransfersView({
               <h2 className="text-[12.5px] font-semibold text-[var(--mp-muted)]">
                 En cours et récents ({filteredTransfers.length})
               </h2>
-              <div className="divide-y divide-[var(--mp-hairline)] rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-4">
+              <div className="divide-y divide-[var(--mp-hairline)] rounded-[10px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-4">
                 {filteredTransfers.map((item) => (
                   <div key={item.id} className="space-y-2 py-3.5">
                     <div className="flex items-center justify-between gap-3">
@@ -947,8 +947,8 @@ export function TransfersView({
 
           {/* État vide */}
           {filteredTransfers.length === 0 && filteredReceived.length === 0 && (
-            <div className="rounded-xl border border-dashed border-[var(--mp-hairline)] px-6 py-12 text-center">
-              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--mp-rail)] text-[var(--mp-muted)]">
+            <div className="rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-6 py-12 text-center">
+              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--mp-rail)] text-[var(--mp-muted)]">
                 {tab === "images" ? (
                   <ImageIcon className="h-5 w-5" />
                 ) : tab === "videos" ? (
@@ -978,8 +978,8 @@ export function TransfersView({
 
       {/* Voile plein écran pendant le glisser-déposer */}
       {dragging && (
-        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--mp-signal)] bg-[var(--mp-canvas)]/92 backdrop-blur-xs">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--mp-signal-soft)] text-[var(--mp-signal)]">
+        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-[12px] border-2 border-dashed border-[var(--mp-signal)] bg-[var(--mp-canvas)]/92 backdrop-blur-xs">
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-[12px] bg-[var(--mp-signal-soft)] text-[var(--mp-signal)]">
             <Upload className="h-6 w-6" />
           </div>
           <p className="text-[16px] font-semibold text-[var(--mp-ink)]">
@@ -1018,7 +1018,7 @@ export function TransfersView({
                     </div>
                   </Modal.Header>
 
-                  <Modal.Body className="flex min-h-[340px] max-h-[65vh] items-center justify-center overflow-auto rounded-xl bg-[var(--mp-rail)] p-3">
+                  <Modal.Body className="flex min-h-[340px] max-h-[65vh] items-center justify-center overflow-auto rounded-[10px] bg-[var(--mp-rail)] p-3">
                     {previewFile.exists === false ? (
                       <div className="py-12 text-center">
                         <p className="text-[14px] font-medium text-[var(--mp-ink)]">
@@ -1051,7 +1051,7 @@ export function TransfersView({
                         if (cat === "audio") {
                           return (
                             <div className="flex w-full max-w-md flex-col items-center gap-4 py-8">
-                              <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--mp-canvas)] text-[var(--mp-muted)] shadow-xs">
+                              <div className="flex h-16 w-16 items-center justify-center rounded-[12px] bg-[var(--mp-canvas)] text-[var(--mp-muted)] shadow-xs">
                                 <Music className="h-8 w-8" />
                               </div>
                               <audio src={url} controls className="w-full" />
@@ -1086,7 +1086,7 @@ export function TransfersView({
                         }
                         return (
                           <div className="flex flex-col items-center gap-3 py-12 text-center">
-                            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--mp-canvas)] text-[var(--mp-muted)]">
+                            <div className="flex h-14 w-14 items-center justify-center rounded-[12px] bg-[var(--mp-canvas)] text-[var(--mp-muted)]">
                               {categoryIcon(cat, "h-7 w-7")}
                             </div>
                             <p className="text-[13.5px] font-medium text-[var(--mp-ink)]">

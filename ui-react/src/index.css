@@ -6,64 +6,87 @@
   [data-theme="light"],
   .light {
     color-scheme: light;
+    --mp-frame: #ededeb;
     --mp-canvas: #ffffff;
     --mp-rail: #f7f7f5;
     --mp-rail-hover: #efefec;
-    --mp-rail-active: #e7e7e3;
-    --mp-hairline: #e7e7e4;
+    --mp-rail-active: #e5e5e0;
+    --mp-hairline: #e2e2de;
     --mp-ink: #18181b;
-    --mp-muted: #6b6b70;
-    --mp-signal: #1f5eff;
-    --mp-signal-soft: #eef3ff;
+    --mp-muted: #66666d;
+    --mp-signal: #1a6df2;
+    --mp-signal-soft: #ecf3ff;
     --mp-lan: #15803d;
-    --mp-lan-soft: #eef8f1;
+    --mp-lan-soft: #edf8f1;
     --mp-discord: #5865f2;
 
-    /* Alignement des jetons sémantiques HeroUI v3 */
+    /* Jetons sémantiques HeroUI v3 : rayons modérés */
+    --radius: 0.375rem;
+    --field-radius: 0.5rem;
     --background: #ffffff;
     --foreground: #18181b;
     --surface: #ffffff;
     --surface-secondary: #f7f7f5;
-    --muted: #6b6b70;
-    --border: #e7e7e4;
-    --accent: #1f5eff;
+    --muted: #66666d;
+    --border: #dfdfd9;
+    --accent: #1a6df2;
     --accent-foreground: #ffffff;
     --success: #15803d;
     --success-foreground: #ffffff;
-    --default: #f0f0ed;
+    --default: #f0f0ec;
     --default-foreground: #18181b;
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+    /* Surface des boutons tactiles */
+    --mp-btn-outline-bg: linear-gradient(180deg, #ffffff 0%, #f5f5f3 100%);
+    --mp-btn-outline-hover: linear-gradient(180deg, #fafaf9 0%, #eeeeea 100%);
+    --mp-btn-outline-border: #d7d7d1;
+    --mp-btn-outline-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 1px rgba(0, 0, 0, 0.05);
+    --mp-btn-secondary-bg: linear-gradient(180deg, #f5f5f2 0%, #eaeae5 100%);
+    --mp-btn-secondary-border: #d8d8d2;
+    --mp-dock-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.03);
   }
 
   [data-theme="dark"],
   .dark {
     color-scheme: dark;
-    --mp-canvas: #111113;
-    --mp-rail: #17171a;
-    --mp-rail-hover: #212126;
-    --mp-rail-active: #2a2a30;
-    --mp-hairline: #27272b;
-    --mp-ink: #f4f4f5;
-    --mp-muted: #9a9aa1;
-    --mp-signal: #3b82f6;
-    --mp-signal-soft: #1a243d;
+    --mp-frame: #09090b;
+    --mp-canvas: #121215;
+    --mp-rail: #17171b;
+    --mp-rail-hover: #212127;
+    --mp-rail-active: #2a2a32;
+    --mp-hairline: #27272e;
+    --mp-ink: #f4f4f6;
+    --mp-muted: #9898a3;
+    --mp-signal: #3888ff;
+    --mp-signal-soft: #18233b;
     --mp-lan: #3fb950;
     --mp-lan-soft: #13251a;
     --mp-discord: #5865f2;
 
-    --background: #111113;
-    --foreground: #f4f4f5;
-    --surface: #17171a;
-    --surface-secondary: #1e1e22;
-    --muted: #9a9aa1;
-    --border: #27272b;
-    --accent: #2563eb;
+    --radius: 0.375rem;
+    --field-radius: 0.5rem;
+    --background: #121215;
+    --foreground: #f4f4f6;
+    --surface: #17171b;
+    --surface-secondary: #1e1e24;
+    --muted: #9898a3;
+    --border: #2c2c34;
+    --accent: #2478f7;
     --accent-foreground: #ffffff;
-    --accent-soft-foreground: #93b4ff;
+    --accent-soft-foreground: #93baff;
     --success: #3fb950;
     --success-foreground: #071b0c;
-    --default: #222226;
-    --default-foreground: #f4f4f5;
+    --default: #222228;
+    --default-foreground: #f4f4f6;
+
+    --mp-btn-outline-bg: linear-gradient(180deg, #212127 0%, #1a1a20 100%);
+    --mp-btn-outline-hover: linear-gradient(180deg, #292931 0%, #202027 100%);
+    --mp-btn-outline-border: #32323c;
+    --mp-btn-outline-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.25);
+    --mp-btn-secondary-bg: linear-gradient(180deg, #27272f 0%, #1f1f26 100%);
+    --mp-btn-secondary-border: #34343e;
+    --mp-dock-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.24);
   }
 
   html,
@@ -72,7 +95,7 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: var(--mp-canvas);
+    background-color: var(--mp-frame);
     color: var(--mp-ink);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
@@ -80,8 +103,144 @@
   }
 
   ::selection {
-    background-color: color-mix(in srgb, var(--mp-signal) 22%, transparent);
+    background-color: color-mix(in srgb, var(--mp-signal) 24%, transparent);
   }
+}
+
+/* =========================================================================
+   Rayons modérés et boutons tactiles (style "+ Create application")
+   ========================================================================= */
+.button,
+.toggle-button,
+.button-group {
+  border-radius: 8px !important;
+}
+
+.button--primary {
+  background: linear-gradient(180deg, #358bff 0%, #1466ed 100%) !important;
+  border: 1px solid #0e4fc2 !important;
+  color: #ffffff !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 1px 2px rgba(0, 0, 0, 0.16) !important;
+}
+
+.button--primary:hover,
+.button--primary[data-hovered="true"] {
+  background: linear-gradient(180deg, #4394ff 0%, #1c70fa 100%) !important;
+}
+
+.button--primary:active,
+.button--primary[data-pressed="true"]:not([aria-expanded="true"]) {
+  background: linear-gradient(180deg, #1b6ff0 0%, #1158d1 100%) !important;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.22),
+    0 0 0 rgba(0, 0, 0, 0) !important;
+  transform: translateY(0.5px) scale(0.99) !important;
+}
+
+.button--outline {
+  background: var(--mp-btn-outline-bg) !important;
+  border: 1px solid var(--mp-btn-outline-border) !important;
+  box-shadow: var(--mp-btn-outline-shadow) !important;
+}
+
+.button--outline:hover,
+.button--outline[data-hovered="true"] {
+  background: var(--mp-btn-outline-hover) !important;
+}
+
+.button--secondary,
+.button--tertiary {
+  background: var(--mp-btn-secondary-bg) !important;
+  border: 1px solid var(--mp-btn-secondary-border) !important;
+  box-shadow: var(--mp-btn-outline-shadow) !important;
+}
+
+.button--danger {
+  background: linear-gradient(180deg, #f15262 0%, #d42f43 100%) !important;
+  border: 1px solid #b52234 !important;
+  color: #ffffff !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 1px 2px rgba(0, 0, 0, 0.16) !important;
+}
+
+.button--danger-soft {
+  border: 1px solid color-mix(in srgb, #e11d48 24%, transparent) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+.button--ghost {
+  border: 1px solid transparent;
+}
+
+.mp-btn-primary {
+  background: linear-gradient(180deg, #358bff 0%, #1466ed 100%);
+  border: 1px solid #0e4fc2;
+  color: #ffffff;
+  border-radius: 8px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+.mp-btn-primary:hover {
+  background: linear-gradient(180deg, #4394ff 0%, #1c70fa 100%);
+}
+
+.mp-btn-primary:active {
+  background: linear-gradient(180deg, #1b6ff0 0%, #1158d1 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.mp-btn-discord {
+  background: linear-gradient(180deg, #6b76fb 0%, #505ce8 100%) !important;
+  border: 1px solid #3f4bc9 !important;
+  color: #ffffff !important;
+  border-radius: 8px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.2) !important;
+}
+
+.mp-btn-discord:hover {
+  background: linear-gradient(180deg, #7680ff 0%, #5965f2 100%) !important;
+}
+
+/* Onglets, puces, champs, menus et modales avec rayons adoucis et structurés */
+.tabs__list-container,
+.tabs__list {
+  border-radius: 8px !important;
+}
+
+.tabs__tab,
+.tabs__indicator {
+  border-radius: 6px !important;
+}
+
+.chip,
+.badge,
+.tag {
+  border-radius: 6px !important;
+}
+
+.input,
+.textarea,
+.search-field__group,
+.menu-item,
+.list-box-item {
+  border-radius: 8px !important;
+}
+
+.modal__dialog,
+.alert-dialog__dialog,
+.sheet__content {
+  border-radius: 12px !important;
+}
+
+.popover__content {
+  border-radius: 10px !important;
 }
 
 /* Barres de défilement fines et calmes */

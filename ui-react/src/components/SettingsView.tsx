@@ -13,7 +13,7 @@ import {
   Search,
   User,
   X,
-} from "lucide-react";
+} from "./Icons";
 import type { AppSettings, AppSnapshot, ThemeMode } from "../lib/types";
 import { AvatarWithStatus } from "./AvatarWithStatus";
 import { MagicPlusLogo } from "./MagicPlusLogo";
@@ -346,7 +346,7 @@ export function SettingsModal({
         }
       }}
     >
-      <div className="flex h-full max-h-[760px] w-full max-w-[1080px] overflow-hidden rounded-2xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-ink)] shadow-2xl">
+      <div className="flex h-full max-h-[760px] w-full max-w-[1080px] overflow-hidden rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-ink)] shadow-2xl">
         {/* Barre latérale gauche façon Discord */}
         <aside className="flex w-[240px] shrink-0 flex-col border-r border-[var(--mp-hairline)] bg-[var(--mp-rail)] sm:w-[258px]">
           {/* Carte profil */}
@@ -354,7 +354,7 @@ export function SettingsModal({
             <button
               type="button"
               onClick={() => scrollToAccountAnchor("account-identity")}
-              className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-[var(--mp-rail-hover)]"
+              className="flex w-full items-center gap-3 rounded-[10px] px-2 py-2 text-left transition-colors hover:bg-[var(--mp-rail-hover)]"
             >
               <AvatarWithStatus
                 name={displayName}
@@ -767,7 +767,7 @@ export function SettingsModal({
                           key={t.id}
                           type="button"
                           onClick={() => void onUpdateSettings({ theme: t.id })}
-                          className={`group rounded-xl border p-3 text-left transition-all ${
+                          className={`group rounded-[10px] border p-3 text-left transition-all ${
                             active
                               ? "border-[var(--mp-signal)] bg-[var(--mp-signal-soft)] ring-1 ring-[var(--mp-signal)]"
                               : "border-[var(--mp-hairline)] bg-[var(--mp-rail)] hover:border-[var(--mp-muted)]"
@@ -980,8 +980,8 @@ export function SettingsModal({
                     <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
                       À propos de MagicPlus
                     </h3>
-                    <div className="mt-4 flex items-center gap-4 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-5">
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--mp-ink)] text-[var(--mp-canvas)]">
+                    <div className="mt-4 flex items-center gap-4 rounded-[10px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-5">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[10px] bg-[var(--mp-ink)] text-[var(--mp-canvas)]">
                         <MagicPlusLogo size={26} />
                       </div>
                       <div className="min-w-0">

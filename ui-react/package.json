@@ -13,11 +13,11 @@
     "@heroui/react": "^3.2.9",
     "@heroui/styles": "^3.2.9",
     "@tauri-apps/api": "^2.9.0",
-    "lucide-react": "^0.511.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@iconify-json/solar": "^1.2.18",
     "@tailwindcss/vite": "^4.1.17",
     "@tauri-apps/cli": "^2.9.0",
     "@types/react": "^19.2.0",

@@ -370,7 +370,7 @@ export function App() {
       />
 
       {toast && (
-        <div className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-4 py-2.5 text-[13px] font-medium text-[var(--mp-ink)] shadow-lg">
+        <div className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-[8px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-4 py-2.5 text-[13px] font-medium text-[var(--mp-ink)] shadow-lg">
           {toast}
         </div>
       )}

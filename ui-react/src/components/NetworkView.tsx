@@ -1,5 +1,5 @@
 import { Button, Chip } from "@heroui/react";
-import { Laptop, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Wifi } from "lucide-react";
+import { Laptop, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Wifi } from "./Icons";
 import type { AppSnapshot } from "../lib/types";
 
 export function NetworkView({
@@ -40,7 +40,7 @@ export function NetworkView({
       <div className="mp-scroll flex-1 overflow-y-auto px-7 py-6">
         <div className="mx-auto max-w-[760px] space-y-6">
           {/* État global */}
-          <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-rail)] px-5 py-4">
+          <div className="flex items-center justify-between gap-4 rounded-[10px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] px-5 py-4">
             <div className="flex items-center gap-3.5">
               <div
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
@@ -83,7 +83,7 @@ export function NetworkView({
 
           {/* Alerte pare-feu Windows uniquement si bloqué */}
           {snapshot.firewallBlocked && (
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-amber-300 bg-amber-50 px-5 py-4 dark:border-amber-800 dark:bg-amber-950/30">
+            <div className="flex items-center justify-between gap-4 rounded-[10px] border border-amber-300 bg-amber-50 px-5 py-4 dark:border-amber-800 dark:bg-amber-950/30">
               <div className="flex items-start gap-3">
                 <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
                 <div>
@@ -131,7 +131,7 @@ export function NetworkView({
               Autres appareils ({snapshot.peers.length})
             </h2>
             {snapshot.peers.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[var(--mp-hairline)] px-5 py-8 text-center">
+              <div className="rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-5 py-8 text-center">
                 <p className="text-[13.5px] font-medium text-[var(--mp-ink)]">
                   Aucun autre appareil détecté pour le moment
                 </p>
