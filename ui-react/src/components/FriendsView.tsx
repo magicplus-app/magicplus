@@ -268,7 +268,7 @@ export function FriendsView({
             >
               <span>En attente</span>
               {pendingTotal > 0 && (
-                <span className="rounded-[6px] bg-[var(--mp-signal)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--mp-signal-ink)]">
+                <span className="rounded-[6px] bg-[var(--mp-badge-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--mp-signal-ink)]">
                   {pendingTotal}
                 </span>
               )}

@@ -190,7 +190,7 @@ export function AppShell({
                   />
                   {!collapsed && <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>}
                   {!collapsed && badgeCount > 0 && (
-                    <span className="rounded-[6px] bg-[var(--mp-signal)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--mp-signal-ink)]">
+                    <span className="rounded-[6px] bg-[var(--mp-badge-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--mp-signal-ink)]">
                       {badgeCount > 99 ? "99+" : badgeCount}
                     </span>
                   )}
