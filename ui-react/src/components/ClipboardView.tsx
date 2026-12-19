@@ -1,6 +1,7 @@
 import { Button } from "@heroui/react";
 import { ClipboardCopy, Send } from "./Icons";
 import type { ClipboardState } from "../lib/types";
+import { Mascot } from "./Mascot";
 
 export function ClipboardView({
   clipboard,
@@ -50,7 +51,8 @@ export function ClipboardView({
                 </pre>
               </div>
             ) : (
-              <div className="rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-5 py-10 text-center">
+              <div className="flex flex-col items-center rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-5 py-10 text-center">
+                <Mascot pose="thinking" size={92} className="mb-2" />
                 <p className="text-[13.5px] font-medium text-[var(--mp-ink)]">
                   Aucun texte reçu pour l'instant
                 </p>

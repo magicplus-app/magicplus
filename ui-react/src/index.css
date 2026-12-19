@@ -552,6 +552,21 @@
   transition-duration: 420ms;
 }
 
+/* Mascotte adaptative claire/sombre (pilotée par le thème réel de l'app) */
+.mp-mascot-dark {
+  display: none;
+}
+
+[data-theme="dark"] .mp-mascot-light,
+.dark .mp-mascot-light {
+  display: none;
+}
+
+[data-theme="dark"] .mp-mascot-dark,
+.dark .mp-mascot-dark {
+  display: block;
+}
+
 /* Respect des préférences de réduction de mouvement */
 @media (prefers-reduced-motion: reduce) {
   .mp-logo-piece {

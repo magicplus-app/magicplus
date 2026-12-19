@@ -36,6 +36,7 @@ import {
   Upload,
   X,
 } from "./Icons";
+import { Mascot } from "./Mascot";
 import type {
   ConversationSummary,
   FileCategory,
@@ -947,16 +948,8 @@ export function TransfersView({
 
           {/* État vide */}
           {filteredTransfers.length === 0 && filteredReceived.length === 0 && (
-            <div className="rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-6 py-12 text-center">
-              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--mp-rail)] text-[var(--mp-muted)]">
-                {tab === "images" ? (
-                  <ImageIcon className="h-5 w-5" />
-                ) : tab === "videos" ? (
-                  <Film className="h-5 w-5" />
-                ) : (
-                  <Upload className="h-5 w-5" />
-                )}
-              </div>
+            <div className="flex flex-col items-center rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-6 py-12 text-center">
+              <Mascot pose={query.trim() ? "not-found" : "idle"} size={92} className="mb-2" />
               <p className="text-[14px] font-medium text-[var(--mp-ink)]">
                 {query.trim()
                   ? "Aucun fichier ne correspond à votre recherche"

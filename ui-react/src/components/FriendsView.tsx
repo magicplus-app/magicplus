@@ -15,6 +15,7 @@ import {
 } from "./Icons";
 import type { SocialSnapshot, SocialUser } from "../lib/types";
 import { AvatarWithStatus } from "./AvatarWithStatus";
+import { Mascot, type MascotPose } from "./Mascot";
 
 type FriendTab = "online" | "all" | "pending" | "add";
 
@@ -210,12 +211,11 @@ export function FriendsView({
   const emptyState = (
     title: string,
     hint: string,
+    pose: MascotPose = "sad",
     action?: { label: string; onPress: () => void }
   ) => (
-    <div className="mt-4 flex flex-col items-center justify-center rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-6 py-14 text-center">
-      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-[10px] bg-[var(--mp-rail)] text-[var(--mp-muted)]">
-        <Users size={22} />
-      </div>
+    <div className="mt-4 flex flex-col items-center justify-center rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-6 py-12 text-center">
+      <Mascot pose={pose} size={96} className="mb-2" />
       <p className="text-[14px] font-semibold text-[var(--mp-ink)]">{title}</p>
       <p className="mt-1 max-w-sm text-[13px] text-[var(--mp-muted)]">{hint}</p>
       {action && (
@@ -363,7 +363,8 @@ export function FriendsView({
                 {social.search.length === 0
                   ? emptyState(
                       "Aucun résultat",
-                      "Tapez un pseudo ou un nom affiché pour trouver des utilisateurs MagicPlus."
+                      "Tapez un pseudo ou un nom affiché pour trouver des utilisateurs MagicPlus.",
+                      addQuery.trim() ? "not-found" : "search"
                     )
                   : social.search.map(renderPendingOrSearchRow)}
               </div>
@@ -425,6 +426,7 @@ export function FriendsView({
                         filterQuery
                           ? "Essayez un autre nom ou consultez l'onglet Tous."
                           : "Vous pouvez tout de même envoyer un message à un ami ou en ajouter un nouveau.",
+                        filterQuery ? "not-found" : "sad",
                         !filterQuery
                           ? {
                               label: "Ajouter un ami",
@@ -451,6 +453,7 @@ export function FriendsView({
                         filterQuery
                           ? "Essayez une autre recherche."
                           : "Recherchez vos proches par pseudo pour démarrer une discussion ou un groupe chiffré.",
+                        filterQuery ? "not-found" : "sad",
                         !filterQuery
                           ? {
                               label: "Ajouter un ami",
@@ -471,7 +474,8 @@ export function FriendsView({
                   {pendingTotal === 0 ? (
                     emptyState(
                       "Aucune demande en attente",
-                      "Les invitations reçues et envoyées s'afficheront ici."
+                      "Les invitations reçues et envoyées s'afficheront ici.",
+                      "idle"
                     )
                   ) : (
                     <>
@@ -506,7 +510,8 @@ export function FriendsView({
           </h2>
 
           {onlineFriends.length === 0 ? (
-            <div className="mt-4 rounded-[10px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-4 text-center">
+            <div className="mt-4 flex flex-col items-center rounded-[10px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-5 text-center">
+              <Mascot pose="wave" size={76} className="mb-2" />
               <p className="text-[13.5px] font-semibold text-[var(--mp-ink)]">
                 C'est calme pour le moment
               </p>

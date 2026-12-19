@@ -34,6 +34,7 @@ import {
 } from "./Icons";
 import type { ChatMessage, ConversationSummary, SocialUser } from "../lib/types";
 import { AvatarWithStatus } from "./AvatarWithStatus";
+import { Mascot } from "./Mascot";
 
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "🔥", "🎉", "👀", "✅", "🙏"];
 
@@ -255,13 +256,18 @@ export function ChatView({
             </div>
           )}
           {filtered.length === 0 && (
-            <div className="px-3 py-8 text-center">
+            <div className="flex flex-col items-center px-3 py-8 text-center">
+              <Mascot pose={filter.trim() ? "not-found" : "wave"} size={76} className="mb-2" />
               <p className="text-[13px] text-[var(--mp-muted)]">
-                Aucune discussion pour le moment.
+                {filter.trim()
+                  ? "Aucune discussion trouvée."
+                  : "Aucune discussion pour le moment."}
               </p>
-              <Button size="sm" variant="outline" className="mt-3" onPress={onGoToFriends}>
-                Ajouter un ami
-              </Button>
+              {!filter.trim() && (
+                <Button size="sm" variant="outline" className="mt-3" onPress={onGoToFriends}>
+                  Ajouter un ami
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -271,9 +277,7 @@ export function ChatView({
       <section className="flex min-w-0 flex-1 flex-col bg-[var(--mp-canvas)]">
         {!active ? (
           <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
-            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-[10px] bg-[var(--mp-rail)] text-[var(--mp-muted)]">
-              <MessageSquarePlus className="h-5 w-5" />
-            </div>
+            <Mascot pose="idea" size={104} className="mb-3" />
             <h2 className="text-[16px] font-semibold text-[var(--mp-ink)]">
               Choisissez une discussion
             </h2>

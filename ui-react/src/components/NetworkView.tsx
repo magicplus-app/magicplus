@@ -1,6 +1,7 @@
 import { Button, Chip } from "@heroui/react";
 import { Laptop, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Wifi } from "./Icons";
 import type { AppSnapshot } from "../lib/types";
+import { Mascot } from "./Mascot";
 
 export function NetworkView({
   snapshot,
@@ -131,7 +132,8 @@ export function NetworkView({
               Autres appareils ({snapshot.peers.length})
             </h2>
             {snapshot.peers.length === 0 ? (
-              <div className="rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-5 py-8 text-center">
+              <div className="flex flex-col items-center rounded-[10px] border border-dashed border-[var(--mp-hairline)] px-5 py-8 text-center">
+                <Mascot pose="search" size={88} className="mb-2" />
                 <p className="text-[13.5px] font-medium text-[var(--mp-ink)]">
                   Aucun autre appareil détecté pour le moment
                 </p>
