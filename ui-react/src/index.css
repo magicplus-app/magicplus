@@ -520,6 +520,17 @@
   mix-blend-mode: screen;
 }
 
+/* Lien de chemin de dossier cliquable avec icône d'ouverture au survol */
+.mp-path-btn .mp-path-ico {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.mp-path-btn:hover .mp-path-ico,
+.mp-path-btn:focus-visible .mp-path-ico {
+  opacity: 1;
+}
+
 .search-field__group,
 .select__trigger {
   background-color: var(--field-background) !important;

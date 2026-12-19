@@ -674,8 +674,18 @@ export function TransfersView({
           <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--mp-ink)]">
             Transferts
           </h1>
-          <p className="mt-0.5 truncate text-[13px] text-[var(--mp-muted)]">
-            Dossier de réception : {receiveFolder}
+          <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[13px] text-[var(--mp-muted)]">
+            <span className="shrink-0">Dossier de réception :</span>
+            <button
+              type="button"
+              onClick={() => onOpenPath(receiveFolder)}
+              title="Ouvrir dans l'explorateur de fichiers"
+              aria-label={`Ouvrir ${receiveFolder} dans l'explorateur de fichiers`}
+              className="mp-path-btn -mx-1.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-[6px] border border-transparent px-1.5 py-0.5 text-left transition-colors hover:border-[var(--border-tertiary)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)] focus-visible:border-[var(--mp-signal)] focus-visible:outline-none"
+            >
+              <span className="truncate">{receiveFolder}</span>
+              <FolderOpen className="mp-path-ico h-3.5 w-3.5 shrink-0" />
+            </button>
           </p>
         </div>
 
