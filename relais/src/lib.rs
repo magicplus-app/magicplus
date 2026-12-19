@@ -270,6 +270,7 @@ impl Relay {
         db.execute_batch(accounts::SCHEMA)?;
         db.execute_batch(discord::SCHEMA)?;
         db.execute_batch(profile::SCHEMA)?;
+        profile::migrate(&db)?;
         db.execute_batch(social::SCHEMA)?;
         Ok(Arc::new(Self {
             db: Mutex::new(db),

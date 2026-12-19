@@ -666,6 +666,35 @@ impl Engine {
         Ok(value)
     }
 
+    /// Importe une image déjà recadrée (octets bruts) sur le serveur relais.
+    pub fn upload_server_profile_media_bytes(&self, kind: &str, bytes: &[u8]) -> Result<serde_json::Value> {
+        if !matches!(kind, "avatar" | "banner") {
+            bail!("type de média invalide");
+        }
+        if bytes.is_empty() {
+            bail!("image vide");
+        }
+        if bytes.len() > 6 * 1024 * 1024 {
+            bail!("image trop lourde (6 Mo maximum)");
+        }
+        let mime = guess_profile_mime(bytes)?;
+        let url = self.relay_url()?;
+        let response = self.inner.relay_call(
+            &url,
+            "POST",
+            &format!("/v1/profile/me/media/{kind}"),
+            Some((bytes, mime)),
+            60,
+        )?;
+        if response.status != 200 {
+            return Err(profile_error(response.status, &response.body));
+        }
+        let value: serde_json::Value = serde_json::from_slice(&response.body).context("profil serveur illisible")?;
+        let value = resolve_profile_urls(&url, value);
+        self.sync_local_account_from_profile(&value);
+        Ok(value)
+    }
+
     /// Importe une image locale (avatar ou bannière) directement sur le serveur relais.
     pub fn upload_server_profile_media(&self, kind: &str, path: &std::path::Path) -> Result<serde_json::Value> {
         if !matches!(kind, "avatar" | "banner") {

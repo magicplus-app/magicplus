@@ -1136,6 +1136,22 @@ pub async fn pick_and_upload_profile_media(
 }
 
 #[tauri::command]
+pub async fn upload_profile_media_bytes(
+    engine: State<'_, Engine>,
+    kind: String,
+    data_base64: String,
+) -> Result<serde_json::Value, String> {
+    let eng = engine.inner().clone();
+    let bytes = decode_base64(&data_base64)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        eng.upload_server_profile_media_bytes(&kind, &bytes)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn delete_profile_media(
     engine: State<'_, Engine>,
     kind: String,

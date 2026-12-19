@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Avatar } from "@heroui/react";
 import type { AccountInfo, PresenceKind, ServerProfile } from "../lib/types";
-import { fontSpecFor, formatMemberSince } from "../lib/profileAssets";
+import { formatMemberSince, getNameTextProps } from "../lib/profileAssets";
 import { ImageIcon, Upload } from "./Icons";
 
 const AVATAR_TONES = [
@@ -79,15 +79,23 @@ export function ProfileCard({
   className?: string;
   children?: ReactNode;
 }) {
-  const font = fontSpecFor(profile.nameFont);
   const shownName = profile.displayName.trim() || account.displayName || account.username;
   const avatarSrc = profile.avatarUrl || account.avatarUrl;
   const isCustomTheme =
     profile.themePrimary.toLowerCase() !== "#1d1d1d" ||
     profile.themeAccent.toLowerCase() !== "#121212";
+  const angle = Number.isFinite(profile.themeAngle) ? profile.themeAngle : 135;
   const memberSince = showMeta ? formatMemberSince(profile.createdMs) : null;
+  const nameText = getNameTextProps(
+    profile.nameFont,
+    profile.nameEffect,
+    profile.nameColor,
+    profile.nameColorEnd,
+    17
+  );
+
   const surfaceBg = isCustomTheme
-    ? `linear-gradient(180deg, color-mix(in srgb, ${profile.themePrimary} 42%, var(--surface-secondary)) 0%, color-mix(in srgb, ${profile.themeAccent} 84%, var(--surface-secondary)) 100%)`
+    ? `linear-gradient(${angle}deg, color-mix(in srgb, ${profile.themePrimary} 48%, var(--surface-secondary)) 0%, color-mix(in srgb, ${profile.themeAccent} 84%, var(--surface-secondary)) 100%)`
     : "var(--surface-secondary)";
   const ringBg = isCustomTheme
     ? `color-mix(in srgb, ${profile.themeAccent} 60%, var(--surface-secondary))`
@@ -96,7 +104,9 @@ export function ProfileCard({
   const bannerStyle = profile.bannerUrl
     ? { background: `center / cover no-repeat url(${profile.bannerUrl})` }
     : isCustomTheme
-    ? { background: `linear-gradient(135deg, ${profile.themePrimary} 0%, ${profile.themeAccent} 100%)` }
+    ? {
+        background: `linear-gradient(${angle}deg, ${profile.themePrimary} 0%, ${profile.themeAccent} 100%)`,
+      }
     : { background: "var(--surface-tertiary)" };
 
   return (
@@ -115,7 +125,7 @@ export function ProfileCard({
           onClick={onEditBanner}
           disabled={mediaBusy === "banner"}
           aria-label="Changer la bannière"
-          className="group relative block h-[78px] w-full cursor-pointer overflow-hidden text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--mp-signal)] disabled:cursor-wait"
+          className="group relative block h-[88px] w-full cursor-pointer overflow-hidden text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--mp-signal)] disabled:cursor-wait"
           style={bannerStyle}
         >
           <span className="absolute inset-0 flex items-center justify-center gap-1.5 bg-black/0 text-[12px] font-medium text-white opacity-0 transition-[opacity,background-color] duration-150 group-hover:bg-black/45 group-hover:opacity-100 group-focus-visible:bg-black/45 group-focus-visible:opacity-100">
@@ -124,12 +134,12 @@ export function ProfileCard({
           </span>
         </button>
       ) : (
-        <div className="h-[78px] w-full" style={bannerStyle} />
+        <div className="h-[88px] w-full" style={bannerStyle} />
       )}
 
       <div className="px-4 pb-4">
-        {/* Avatar + bulle statut personnalisé */}
-        <div className="-mt-8 mb-3 flex items-end gap-2.5">
+        {/* Avatar + statut personnalisé si défini ailleurs */}
+        <div className="-mt-9 mb-3 flex items-end gap-2.5">
           <div
             data-avatar-decoration={profile.avatarDecorationId ?? undefined}
             className="relative shrink-0 rounded-full"
@@ -144,7 +154,7 @@ export function ProfileCard({
                 onClick={onEditAvatar}
                 disabled={mediaBusy === "avatar"}
                 aria-label="Changer l'avatar"
-                className="group relative block h-[60px] w-[60px] cursor-pointer overflow-hidden rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)] disabled:cursor-wait"
+                className="group relative block h-[64px] w-[64px] cursor-pointer overflow-hidden rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)] disabled:cursor-wait"
               >
                 <Avatar className="h-full w-full rounded-full">
                   {avatarSrc ? (
@@ -155,7 +165,7 @@ export function ProfileCard({
                     />
                   ) : null}
                   <Avatar.Fallback
-                    className={`rounded-full text-[16px] font-semibold ${toneFor(shownName)}`}
+                    className={`rounded-full text-[17px] font-semibold ${toneFor(shownName)}`}
                   >
                     {initials.slice(0, 2).toUpperCase()}
                   </Avatar.Fallback>
@@ -165,7 +175,7 @@ export function ProfileCard({
                 </span>
               </button>
             ) : (
-              <Avatar className="h-[60px] w-[60px] shrink-0 rounded-full">
+              <Avatar className="h-[64px] w-[64px] shrink-0 rounded-full">
                 {avatarSrc ? (
                   <Avatar.Image
                     src={avatarSrc}
@@ -174,7 +184,7 @@ export function ProfileCard({
                   />
                 ) : null}
                 <Avatar.Fallback
-                  className={`rounded-full text-[16px] font-semibold ${toneFor(shownName)}`}
+                  className={`rounded-full text-[17px] font-semibold ${toneFor(shownName)}`}
                 >
                   {initials.slice(0, 2).toUpperCase()}
                 </Avatar.Fallback>
@@ -201,18 +211,16 @@ export function ProfileCard({
           )}
         </div>
 
-        {/* Nom + identifiant */}
-        <div data-nameplate={profile.nameplateId ?? undefined}>
-          <p
-            className="truncate text-[17px] font-semibold leading-[1.2]"
-            style={{
-              fontFamily: font.fontFamily,
-              letterSpacing: font.letterSpacing,
-              color: profile.nameColor ?? "var(--mp-ink)",
-            }}
-          >
-            {shownName}
-          </p>
+        {/* Nom avec police et effet + identifiant */}
+        <div data-nameplate={profile.nameplateId ?? undefined} className="min-w-0">
+          <div className="min-w-0 overflow-hidden">
+            <span
+              className={`${nameText.className} truncate leading-[1.28]`}
+              style={nameText.style}
+            >
+              {shownName}
+            </span>
+          </div>
           <p className="mt-1 truncate text-[12.5px] leading-[1.35] text-[var(--mp-muted)]">
             @{account.username}
             {profile.pronouns.trim() && <span>{" · "}{profile.pronouns.trim()}</span>}

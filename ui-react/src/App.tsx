@@ -503,13 +503,13 @@ export function App() {
           showToast("Profil enregistré sur le serveur");
           await reload(transport, activeConvId);
         }}
-        onUploadMedia={async (kind) => {
-          const updated = await transport.pickAndUploadProfileMedia(kind);
-          if (updated) {
-            setServerProfile(updated);
-            showToast(kind === "avatar" ? "Avatar envoyé sur le serveur" : "Bannière envoyée sur le serveur");
-            await reload(transport, activeConvId);
-          }
+        onUploadMediaBytes={async (kind, dataBase64) => {
+          const updated = await transport.uploadProfileMediaBytes(kind, dataBase64);
+          setServerProfile(updated);
+          showToast(
+            kind === "avatar" ? "Avatar envoyé sur le serveur" : "Bannière envoyée sur le serveur"
+          );
+          await reload(transport, activeConvId);
           return updated;
         }}
         onDeleteMedia={async (kind) => {

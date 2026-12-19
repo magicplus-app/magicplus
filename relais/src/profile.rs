@@ -39,9 +39,12 @@ pub const SCHEMA: &str = "
         custom_status TEXT NOT NULL DEFAULT '',
         bio TEXT NOT NULL DEFAULT '',
         name_font TEXT NOT NULL DEFAULT 'sans',
+        name_effect TEXT NOT NULL DEFAULT 'solid',
         name_color TEXT,
+        name_color_end TEXT,
         theme_primary TEXT NOT NULL DEFAULT '#1d1d1d',
         theme_accent TEXT NOT NULL DEFAULT '#121212',
+        theme_angle INTEGER NOT NULL DEFAULT 135,
         avatar_media_id TEXT,
         banner_media_id TEXT,
         nameplate_id TEXT,
@@ -75,9 +78,12 @@ pub struct ServerProfileView {
     pub custom_status: String,
     pub bio: String,
     pub name_font: String,
+    pub name_effect: String,
     pub name_color: Option<String>,
+    pub name_color_end: Option<String>,
     pub theme_primary: String,
     pub theme_accent: String,
+    pub theme_angle: i64,
     pub nameplate_id: Option<String>,
     pub avatar_decoration_id: Option<String>,
     pub profile_effect_id: Option<String>,
@@ -94,10 +100,14 @@ pub struct ProfileUpdateRequest {
     pub custom_status: Option<String>,
     pub bio: Option<String>,
     pub name_font: Option<String>,
+    pub name_effect: Option<String>,
     /// `Some("")` pour effacer la couleur personnalisée.
     pub name_color: Option<String>,
+    /// `Some("")` pour effacer la seconde couleur du dégradé du nom.
+    pub name_color_end: Option<String>,
     pub theme_primary: Option<String>,
     pub theme_accent: Option<String>,
+    pub theme_angle: Option<i64>,
     /// `Some("")` pour retirer l'asset.
     pub nameplate_id: Option<String>,
     pub avatar_decoration_id: Option<String>,
@@ -129,12 +139,59 @@ fn valid_hex_color(raw: &str) -> Option<String> {
     }
 }
 
+/// Ajoute les colonnes récentes si `discord_profiles` existait déjà dans une base SQLite plus ancienne.
+pub fn migrate(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let existing: Vec<String> = {
+        let mut stmt = db.prepare("PRAGMA table_info(discord_profiles)")?;
+        let cols = stmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        cols
+    };
+    let adds = [
+        ("name_effect", "ALTER TABLE discord_profiles ADD COLUMN name_effect TEXT NOT NULL DEFAULT 'solid'"),
+        ("name_color_end", "ALTER TABLE discord_profiles ADD COLUMN name_color_end TEXT"),
+        ("theme_angle", "ALTER TABLE discord_profiles ADD COLUMN theme_angle INTEGER NOT NULL DEFAULT 135"),
+    ];
+    for (col, sql) in adds {
+        if !existing.iter().any(|c| c == col) {
+            db.execute(sql, [])?;
+        }
+    }
+    Ok(())
+}
+
 fn valid_name_font(raw: &str) -> Option<&'static str> {
     match raw.trim() {
         "sans" => Some("sans"),
-        "serif" => Some("serif"),
-        "mono" => Some("mono"),
-        "display" => Some("display"),
+        "tempo" => Some("tempo"),
+        "sakura" => Some("sakura"),
+        "jellybean" => Some("jellybean"),
+        "modern" => Some("modern"),
+        "medieval" => Some("medieval"),
+        "8bit" => Some("8bit"),
+        "vampyre" => Some("vampyre"),
+        "monkeybars" => Some("monkeybars"),
+        "mainframe" => Some("mainframe"),
+        "headbang" => Some("headbang"),
+        "journal" => Some("journal"),
+        // Anciens identifiants conservés pour compatibilité
+        "serif" => Some("tempo"),
+        "mono" => Some("mainframe"),
+        "display" => Some("modern"),
+        _ => None,
+    }
+}
+
+fn valid_name_effect(raw: &str) -> Option<&'static str> {
+    match raw.trim() {
+        "solid" => Some("solid"),
+        "gradient" => Some("gradient"),
+        "neon" => Some("neon"),
+        "toon" => Some("toon"),
+        "pop" => Some("pop"),
+        "gummy" => Some("gummy"),
+        "prism" => Some("prism"),
         _ => None,
     }
 }
@@ -194,7 +251,8 @@ fn load_profile(relay: &Relay, discord_id: &str) -> ApiResult<ServerProfileView>
         "SELECT
              a.discord_id, a.username, a.display_name, a.avatar_url, a.created,
              p.display_name, p.pronouns, p.custom_status, p.bio,
-             p.name_font, p.name_color, p.theme_primary, p.theme_accent,
+             p.name_font, p.name_effect, p.name_color, p.name_color_end,
+             p.theme_primary, p.theme_accent, p.theme_angle,
              p.avatar_media_id, p.banner_media_id,
              p.nameplate_id, p.avatar_decoration_id, p.profile_effect_id, p.profile_frame_id,
              p.updated_ms
@@ -213,16 +271,19 @@ fn load_profile(relay: &Relay, discord_id: &str) -> ApiResult<ServerProfileView>
             let custom_status: Option<String> = r.get(7)?;
             let bio: Option<String> = r.get(8)?;
             let name_font: Option<String> = r.get(9)?;
-            let name_color: Option<String> = r.get(10)?;
-            let theme_primary: Option<String> = r.get(11)?;
-            let theme_accent: Option<String> = r.get(12)?;
-            let avatar_media_id: Option<String> = r.get(13)?;
-            let banner_media_id: Option<String> = r.get(14)?;
-            let nameplate_id: Option<String> = r.get(15)?;
-            let avatar_decoration_id: Option<String> = r.get(16)?;
-            let profile_effect_id: Option<String> = r.get(17)?;
-            let profile_frame_id: Option<String> = r.get(18)?;
-            let updated_ms: Option<i64> = r.get(19)?;
+            let name_effect: Option<String> = r.get(10)?;
+            let name_color: Option<String> = r.get(11)?;
+            let name_color_end: Option<String> = r.get(12)?;
+            let theme_primary: Option<String> = r.get(13)?;
+            let theme_accent: Option<String> = r.get(14)?;
+            let theme_angle: Option<i64> = r.get(15)?;
+            let avatar_media_id: Option<String> = r.get(16)?;
+            let banner_media_id: Option<String> = r.get(17)?;
+            let nameplate_id: Option<String> = r.get(18)?;
+            let avatar_decoration_id: Option<String> = r.get(19)?;
+            let profile_effect_id: Option<String> = r.get(20)?;
+            let profile_frame_id: Option<String> = r.get(21)?;
+            let updated_ms: Option<i64> = r.get(22)?;
 
             let display_name = prof_display
                 .filter(|s| !s.trim().is_empty())
@@ -251,9 +312,12 @@ fn load_profile(relay: &Relay, discord_id: &str) -> ApiResult<ServerProfileView>
                 custom_status: custom_status.unwrap_or_default(),
                 bio: bio.unwrap_or_default(),
                 name_font: name_font.unwrap_or_else(|| "sans".to_string()),
+                name_effect: name_effect.unwrap_or_else(|| "solid".to_string()),
                 name_color: name_color.filter(|s| !s.trim().is_empty()),
+                name_color_end: name_color_end.filter(|s| !s.trim().is_empty()),
                 theme_primary: theme_primary.unwrap_or_else(|| "#1d1d1d".to_string()),
                 theme_accent: theme_accent.unwrap_or_else(|| "#121212".to_string()),
+                theme_angle: theme_angle.unwrap_or(135).clamp(0, 360),
                 nameplate_id: nameplate_id.filter(|s| !s.trim().is_empty()),
                 avatar_decoration_id: avatar_decoration_id.filter(|s| !s.trim().is_empty()),
                 profile_effect_id: profile_effect_id.filter(|s| !s.trim().is_empty()),
@@ -363,6 +427,11 @@ pub async fn update_me(
             .ok_or_else(|| ApiError::bad("police de pseudonyme invalide"))?
             .to_string();
     }
+    if let Some(effect) = req.name_effect {
+        current.name_effect = valid_name_effect(&effect)
+            .ok_or_else(|| ApiError::bad("effet de pseudonyme invalide"))?
+            .to_string();
+    }
     if let Some(color) = req.name_color {
         current.name_color = if color.trim().is_empty() {
             None
@@ -373,6 +442,16 @@ pub async fn update_me(
             )
         };
     }
+    if let Some(color) = req.name_color_end {
+        current.name_color_end = if color.trim().is_empty() {
+            None
+        } else {
+            Some(
+                valid_hex_color(&color)
+                    .ok_or_else(|| ApiError::bad("seconde couleur de nom invalide (#RRGGBB attendu)"))?,
+            )
+        };
+    }
     if let Some(primary) = req.theme_primary {
         current.theme_primary = valid_hex_color(&primary)
             .ok_or_else(|| ApiError::bad("couleur principale invalide (#RRGGBB attendu)"))?;
@@ -380,6 +459,9 @@ pub async fn update_me(
     if let Some(accent) = req.theme_accent {
         current.theme_accent = valid_hex_color(&accent)
             .ok_or_else(|| ApiError::bad("couleur secondaire invalide (#RRGGBB attendu)"))?;
+    }
+    if let Some(angle) = req.theme_angle {
+        current.theme_angle = angle.clamp(0, 360);
     }
     if let Some(id) = req.nameplate_id {
         current.nameplate_id = clean_asset_id(&id)?;
@@ -404,14 +486,17 @@ pub async fn update_me(
                  custom_status = ?4,
                  bio = ?5,
                  name_font = ?6,
-                 name_color = ?7,
-                 theme_primary = ?8,
-                 theme_accent = ?9,
-                 nameplate_id = ?10,
-                 avatar_decoration_id = ?11,
-                 profile_effect_id = ?12,
-                 profile_frame_id = ?13,
-                 updated_ms = ?14
+                 name_effect = ?7,
+                 name_color = ?8,
+                 name_color_end = ?9,
+                 theme_primary = ?10,
+                 theme_accent = ?11,
+                 theme_angle = ?12,
+                 nameplate_id = ?13,
+                 avatar_decoration_id = ?14,
+                 profile_effect_id = ?15,
+                 profile_frame_id = ?16,
+                 updated_ms = ?17
              WHERE discord_id = ?1",
             params![
                 discord_id,
@@ -420,9 +505,12 @@ pub async fn update_me(
                 current.custom_status,
                 current.bio,
                 current.name_font,
+                current.name_effect,
                 current.name_color,
+                current.name_color_end,
                 current.theme_primary,
                 current.theme_accent,
+                current.theme_angle,
                 current.nameplate_id,
                 current.avatar_decoration_id,
                 current.profile_effect_id,

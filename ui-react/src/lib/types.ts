@@ -198,7 +198,28 @@ export interface AppSnapshot {
   conversations: ConversationSummary[];
 }
 
-export type NameFontId = "sans" | "serif" | "mono" | "display";
+export type NameFontId =
+  | "sans"
+  | "tempo"
+  | "sakura"
+  | "jellybean"
+  | "modern"
+  | "medieval"
+  | "8bit"
+  | "vampyre"
+  | "monkeybars"
+  | "mainframe"
+  | "headbang"
+  | "journal";
+
+export type NameEffectId =
+  | "solid"
+  | "gradient"
+  | "neon"
+  | "toon"
+  | "pop"
+  | "gummy"
+  | "prism";
 
 export type ProfileMediaKind = "avatar" | "banner";
 
@@ -214,9 +235,12 @@ export interface ServerProfile {
   customStatus: string;
   bio: string;
   nameFont: NameFontId;
+  nameEffect: NameEffectId;
   nameColor: string | null;
+  nameColorEnd: string | null;
   themePrimary: string;
   themeAccent: string;
+  themeAngle: number;
   nameplateId: string | null;
   avatarDecorationId: string | null;
   profileEffectId: string | null;
@@ -231,9 +255,12 @@ export interface ProfileUpdatePatch {
   customStatus?: string;
   bio?: string;
   nameFont?: NameFontId;
+  nameEffect?: NameEffectId;
   nameColor?: string;
+  nameColorEnd?: string;
   themePrimary?: string;
   themeAccent?: string;
+  themeAngle?: number;
   nameplateId?: string;
   avatarDecorationId?: string;
   profileEffectId?: string;

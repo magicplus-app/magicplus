@@ -83,6 +83,7 @@ export interface MagicPlusTransport {
   getMyProfile(): Promise<ServerProfile>;
   updateMyProfile(patch: ProfileUpdatePatch): Promise<ServerProfile>;
   pickAndUploadProfileMedia(kind: ProfileMediaKind): Promise<ServerProfile | null>;
+  uploadProfileMediaBytes(kind: ProfileMediaKind, dataBase64: string): Promise<ServerProfile>;
   deleteProfileMedia(kind: ProfileMediaKind): Promise<ServerProfile>;
   chooseReceiveFolder(): Promise<string | null>;
 }
@@ -169,6 +170,8 @@ async function createTauriTransport(): Promise<MagicPlusTransport> {
     updateMyProfile: (patch) => invoke<ServerProfile>("update_my_profile", { patch }),
     pickAndUploadProfileMedia: (kind) =>
       invoke<ServerProfile | null>("pick_and_upload_profile_media", { kind }),
+    uploadProfileMediaBytes: (kind, dataBase64) =>
+      invoke<ServerProfile>("upload_profile_media_bytes", { kind, dataBase64 }),
     deleteProfileMedia: (kind) => invoke<ServerProfile>("delete_profile_media", { kind }),
     chooseReceiveFolder: () => invoke<string | null>("choose_receive_folder"),
   };
@@ -326,6 +329,9 @@ function createWebTransport(): MagicPlusTransport {
       throw new Error("Profil serveur indisponible hors connexion.");
     },
     async pickAndUploadProfileMedia() {
+      throw new Error("Import de média serveur indisponible hors connexion.");
+    },
+    async uploadProfileMediaBytes() {
       throw new Error("Import de média serveur indisponible hors connexion.");
     },
     async deleteProfileMedia() {

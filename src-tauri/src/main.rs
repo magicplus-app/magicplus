@@ -110,6 +110,7 @@ fn main() {
             commands::get_my_profile,
             commands::update_my_profile,
             commands::pick_and_upload_profile_media,
+            commands::upload_profile_media_bytes,
             commands::delete_profile_media,
         ])
         .build(tauri::generate_context!())

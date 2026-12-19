@@ -752,20 +752,159 @@
   transition-duration: 420ms;
 }
 
-/* Éditeur de profil : une seule surface compacte alignée sur le contenu */
+/* Effets de style de pseudonyme inspirés de Discord Display Name Styles */
+@keyframes mp-name-gradient-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes mp-name-neon-pulse {
+  0%,
+  100% {
+    text-shadow:
+      0 0 6px var(--mp-fx-c1),
+      0 0 14px color-mix(in srgb, var(--mp-fx-c1) 70%, transparent);
+  }
+  50% {
+    text-shadow:
+      0 0 10px var(--mp-fx-c1),
+      0 0 22px color-mix(in srgb, var(--mp-fx-c1) 85%, transparent);
+  }
+}
+
+@keyframes mp-name-gummy-squash {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  45% {
+    transform: scale(1.03, 0.94);
+  }
+  65% {
+    transform: scale(0.98, 1.03);
+  }
+}
+
+.mp-name-fx {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.mp-name-fx-gradient {
+  background-image: linear-gradient(90deg, var(--mp-fx-c1), var(--mp-fx-c2), var(--mp-fx-c1));
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: mp-name-gradient-shift 4.2s ease infinite;
+}
+
+.mp-name-fx-neon {
+  color: #ffffff;
+  text-shadow:
+    0 0 6px var(--mp-fx-c1),
+    0 0 14px color-mix(in srgb, var(--mp-fx-c1) 72%, transparent);
+  animation: mp-name-neon-pulse 2.6s ease-in-out infinite;
+}
+
+.mp-name-fx-toon {
+  background-image: linear-gradient(180deg, var(--mp-fx-c1) 0%, var(--mp-fx-c2) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 1.5px #111111;
+  paint-order: stroke fill;
+  filter: drop-shadow(0 1.5px 0 rgba(0, 0, 0, 0.65));
+}
+
+.mp-name-fx-pop {
+  color: var(--mp-fx-c1);
+  text-shadow:
+    2px 2px 0 var(--mp-fx-c2),
+    -0.5px -0.5px 0 rgba(0, 0, 0, 0.25);
+}
+
+.mp-name-fx-gummy {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mp-fx-c1) 80%, #ffffff) 0%,
+    var(--mp-fx-c1) 42%,
+    var(--mp-fx-c2) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  transform-origin: center bottom;
+  filter:
+    drop-shadow(0 2px 0 color-mix(in srgb, var(--mp-fx-c2) 55%, #000000))
+    drop-shadow(0 0 6px color-mix(in srgb, var(--mp-fx-c1) 30%, transparent));
+  animation: mp-name-gummy-squash 2.8s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+}
+
+.mp-name-fx-prism {
+  background-image: linear-gradient(
+    90deg,
+    var(--mp-fx-c1),
+    #ffd166,
+    #5eead4,
+    var(--mp-fx-c2),
+    #f472b6,
+    var(--mp-fx-c1)
+  );
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: mp-name-gradient-shift 3.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-name-fx-gradient,
+  .mp-name-fx-neon,
+  .mp-name-fx-gummy,
+  .mp-name-fx-prism {
+    animation: none;
+  }
+}
+
+/* Éditeur de profil normalisé sur le gabarit des paramètres */
 .mp-profile-editor-container {
   width: 100%;
-  max-width: 800px;
+  max-width: 1040px;
 }
 
 .mp-profile-editor-dialog {
-  width: min(760px, calc(100vw - 32px)) !important;
-  max-width: 760px !important;
+  width: min(1000px, calc(100vw - 32px)) !important;
+  max-width: 1000px !important;
+  height: min(680px, calc(100vh - 40px)) !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border-radius: 12px !important;
+}
+
+.mp-crop-dialog {
+  width: min(520px, calc(100vw - 32px)) !important;
+  max-width: 520px !important;
   height: auto !important;
   min-height: 0 !important;
-  max-height: 86vh !important;
-  padding: 24px 28px 20px !important;
-  border-radius: 14px !important;
+  padding: 0 !important;
+  border-radius: 12px !important;
+}
+
+/* Contrôles couleur HeroUI compacts dans le popover */
+.mp-color-popover {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-tertiary);
+  background-color: var(--overlay);
+  box-shadow: var(--overlay-shadow);
 }
 
 /* Mascotte adaptative claire/sombre (pilotée par le thème réel de l'app) */
