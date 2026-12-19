@@ -40,6 +40,8 @@ const PRESENCE_OPTIONS: Array<{
 export function AppShell({
   page,
   onNavigate,
+  settingsOpen,
+  onOpenSettings,
   unreadChat,
   pendingFriends,
   directLanCount,
@@ -53,6 +55,8 @@ export function AppShell({
 }: {
   page: PageId;
   onNavigate: (page: PageId) => void;
+  settingsOpen: boolean;
+  onOpenSettings: () => void;
   unreadChat: number;
   pendingFriends: number;
   directLanCount: number;
@@ -166,11 +170,11 @@ export function AppShell({
           <Tooltip delay={200}>
             <Button
               isIconOnly
-              variant={page === "settings" ? "secondary" : "ghost"}
+              variant={settingsOpen ? "secondary" : "ghost"}
               aria-label="Paramètres"
-              onPress={() => onNavigate("settings")}
+              onPress={onOpenSettings}
               className={`h-9 w-9 rounded-xl ${
-                page === "settings"
+                settingsOpen
                   ? "bg-[var(--mp-canvas)] text-[var(--mp-signal)] ring-1 ring-[var(--mp-hairline)]"
                   : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
               }`}

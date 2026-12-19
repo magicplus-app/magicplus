@@ -1,282 +1,1008 @@
-import { useState } from "react";
-import { Button, Chip, Disclosure, Input, Label, Separator, Switch, TextField } from "@heroui/react";
-import { LogOut, FolderOpen } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { Button, Chip, Input, Label, Switch, TextField } from "@heroui/react";
+import {
+  Bell,
+  ChevronRight,
+  Copy,
+  FolderOpen,
+  Info,
+  LogOut,
+  Network,
+  Palette,
+  Pencil,
+  Search,
+  User,
+  X,
+} from "lucide-react";
 import type { AppSettings, AppSnapshot, ThemeMode } from "../lib/types";
 import { AvatarWithStatus } from "./AvatarWithStatus";
+import { MagicPlusLogo } from "./MagicPlusLogo";
 
-export function SettingsView({
+type SectionId =
+  | "account"
+  | "notifications"
+  | "appearance"
+  | "transfers"
+  | "network"
+  | "about";
+
+type AccountSubId = "account-info" | "account-security" | "account-identity";
+
+interface NavItemDef {
+  id: SectionId;
+  label: string;
+  icon: ComponentType<{ className?: string; strokeWidth?: number }>;
+  keywords: string;
+  children?: Array<{
+    id: AccountSubId;
+    label: string;
+    keywords: string;
+  }>;
+}
+
+interface NavGroupDef {
+  label: string;
+  items: NavItemDef[];
+}
+
+const NAV_GROUPS: NavGroupDef[] = [
+  {
+    label: "Paramètres utilisateur",
+    items: [
+      {
+        id: "account",
+        label: "Compte",
+        icon: User,
+        keywords: "compte profil utilisateur discord pseudo nom identité sécurité appareil empreinte déconnexion",
+        children: [
+          {
+            id: "account-info",
+            label: "Infos du compte",
+            keywords: "nom utilisateur affichage discord compte",
+          },
+          {
+            id: "account-security",
+            label: "Appareil et sécurité",
+            keywords: "empreinte chiffrement appareils associés sécurité id",
+          },
+          {
+            id: "account-identity",
+            label: "Identité",
+            keywords: "nom appareil pseudo affiché modifier",
+          },
+        ],
+      },
+      {
+        id: "notifications",
+        label: "Notifications",
+        icon: Bell,
+        keywords: "notifications alertes messages privés aperçu son audio",
+      },
+    ],
+  },
+  {
+    label: "Application",
+    items: [
+      {
+        id: "appearance",
+        label: "Apparence",
+        icon: Palette,
+        keywords: "apparence thème clair sombre système couleur interface",
+      },
+      {
+        id: "transfers",
+        label: "Transferts et fichiers",
+        icon: FolderOpen,
+        keywords: "transferts fichiers dossier réception téléchargement presse-papiers copier automatique",
+      },
+      {
+        id: "network",
+        label: "Réseau avancé",
+        icon: Network,
+        keywords: "réseau ip adresse manuelle locale lan relais serveur pare-feu",
+      },
+    ],
+  },
+  {
+    label: "Système",
+    items: [
+      {
+        id: "about",
+        label: "Mises à jour et infos",
+        icon: Info,
+        keywords: "mise à jour version à propos magicplus chiffrement desktop web",
+      },
+    ],
+  },
+];
+
+const ALL_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+
+function SettingRow({
+  label,
+  description,
+  children,
+}: {
+  label: string;
+  description?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+      <div className="min-w-0 flex-1">
+        <p className="text-[14px] font-medium text-[var(--mp-ink)]">{label}</p>
+        {description && (
+          <p className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--mp-muted)]">
+            {description}
+          </p>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-3">{children}</div>
+    </div>
+  );
+}
+
+export function SettingsModal({
+  isOpen,
+  onClose,
   snapshot,
   onSaveProfile,
   onUpdateSettings,
   onChooseFolder,
   onAddManual,
   onRemoveManual,
+  onCopyText,
+  onOpenNetwork,
   onLogout,
 }: {
+  isOpen: boolean;
+  onClose: () => void;
   snapshot: AppSnapshot;
   onSaveProfile: (data: { deviceName?: string; pseudo?: string; bio?: string }) => Promise<void>;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onChooseFolder: () => Promise<void>;
   onAddManual: (addr: string) => void;
   onRemoveManual: (addr: string) => void;
+  onCopyText: (text: string, label?: string) => void;
+  onOpenNetwork: () => void;
   onLogout: () => Promise<void>;
 }) {
+  const [section, setSection] = useState<SectionId>("account");
+  const [accountSub, setAccountSub] = useState<AccountSubId>("account-info");
+  const [query, setQuery] = useState("");
   const [deviceName, setDeviceName] = useState(snapshot.settings.deviceName);
   const [pseudo, setPseudo] = useState(snapshot.settings.pseudo);
   const [saved, setSaved] = useState(false);
   const [manualInput, setManualInput] = useState("");
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [showFullFingerprint, setShowFullFingerprint] = useState(false);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const lockSubUntilRef = useRef<number>(0);
+  const anchorRefs = useRef<Record<AccountSubId, HTMLDivElement | null>>({
+    "account-info": null,
+    "account-security": null,
+    "account-identity": null,
+  });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setDeviceName(snapshot.settings.deviceName);
+    setPseudo(snapshot.settings.pseudo);
+  }, [isOpen, snapshot.settings.deviceName, snapshot.settings.pseudo]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setQuery("");
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
+
+  const normalizedQuery = query.trim().toLowerCase();
+
+  const filteredGroups = useMemo(() => {
+    if (!normalizedQuery) return NAV_GROUPS;
+    return NAV_GROUPS.map((group) => ({
+      ...group,
+      items: group.items
+        .map((item) => {
+          const itemMatches =
+            item.label.toLowerCase().includes(normalizedQuery) ||
+            item.keywords.toLowerCase().includes(normalizedQuery);
+          const matchingChildren = item.children?.filter(
+            (child) =>
+              child.label.toLowerCase().includes(normalizedQuery) ||
+              child.keywords.toLowerCase().includes(normalizedQuery)
+          );
+          if (itemMatches) return item;
+          if (matchingChildren && matchingChildren.length > 0) {
+            return { ...item, children: matchingChildren };
+          }
+          return null;
+        })
+        .filter((item): item is NavItemDef => item !== null),
+    })).filter((group) => group.items.length > 0);
+  }, [normalizedQuery]);
+
+  const activeItem = ALL_ITEMS.find((i) => i.id === section) ?? ALL_ITEMS[0];
+
+  const scrollToAccountAnchor = (subId: AccountSubId) => {
+    setSection("account");
+    setAccountSub(subId);
+    lockSubUntilRef.current = Date.now() + 550;
+    requestAnimationFrame(() => {
+      if (subId === "account-info") {
+        contentRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      const el = anchorRefs.current[subId];
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  };
+
+  const selectSection = (id: SectionId) => {
+    setSection(id);
+    if (id === "account") {
+      setAccountSub("account-info");
+      lockSubUntilRef.current = 0;
+    }
+    requestAnimationFrame(() => {
+      contentRef.current?.scrollTo({ top: 0, behavior: "auto" });
+    });
+  };
+
+  const handleContentScroll = () => {
+    if (section !== "account" || !contentRef.current) return;
+    if (Date.now() < lockSubUntilRef.current) return;
+    const container = contentRef.current;
+    if (container.scrollTop + container.clientHeight >= container.scrollHeight - 8) {
+      setAccountSub("account-identity");
+      return;
+    }
+    const containerTop = container.getBoundingClientRect().top;
+    const order: AccountSubId[] = ["account-info", "account-security", "account-identity"];
+    let current: AccountSubId = "account-info";
+    for (const id of order) {
+      const el = anchorRefs.current[id];
+      if (!el) continue;
+      if (el.getBoundingClientRect().top - containerTop <= 96) {
+        current = id;
+      }
+    }
+    setAccountSub(current);
+  };
+
+  if (!isOpen) return null;
 
   const account = snapshot.account;
-  const initials = (account?.displayName || account?.username || "?")
+  const displayName = account?.displayName || account?.username || snapshot.deviceName;
+  const initials = displayName
     .split(/\s+/)
     .map((p) => p[0] ?? "")
     .join("")
     .slice(0, 2);
+  const trustedPeers = snapshot.peers.filter((p) => p.trusted);
+  const fingerprint = snapshot.deviceFingerprint || snapshot.deviceId;
+  const shortFingerprint =
+    fingerprint.length > 20 ? `${fingerprint.slice(0, 10)}…${fingerprint.slice(-6)}` : fingerprint;
+  const hasProfileChanges =
+    deviceName !== snapshot.settings.deviceName || pseudo !== snapshot.settings.pseudo;
 
-  const themes: Array<{ id: ThemeMode; label: string }> = [
-    { id: "light", label: "Clair" },
-    { id: "dark", label: "Sombre" },
-    { id: "system", label: "Système" },
+  const themes: Array<{
+    id: ThemeMode;
+    label: string;
+    hint: string;
+    previewBg: string;
+    previewRail: string;
+    previewBar: string;
+  }> = [
+    {
+      id: "light",
+      label: "Clair",
+      hint: "Fond blanc lumineux",
+      previewBg: "bg-white border-zinc-200",
+      previewRail: "bg-zinc-100",
+      previewBar: "bg-zinc-300",
+    },
+    {
+      id: "dark",
+      label: "Sombre",
+      hint: "Contraste calme",
+      previewBg: "bg-[#111113] border-zinc-800",
+      previewRail: "bg-[#18181b]",
+      previewBar: "bg-zinc-600",
+    },
+    {
+      id: "system",
+      label: "Système",
+      hint: "Suit votre appareil",
+      previewBg:
+        "bg-[linear-gradient(135deg,#ffffff_50%,#111113_50%)] border-zinc-400/50",
+      previewRail: "bg-zinc-500/35",
+      previewBar: "bg-blue-500",
+    },
   ];
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <header className="border-b border-[var(--mp-hairline)] px-7 py-5">
-        <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--mp-ink)]">
-          Paramètres
-        </h1>
-        <p className="mt-0.5 text-[13px] text-[var(--mp-muted)]">
-          Compte, apparence, notifications et stockage local.
-        </p>
-      </header>
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[2px] sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Paramètres"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div className="flex h-full max-h-[760px] w-full max-w-[1080px] overflow-hidden rounded-2xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-ink)] shadow-2xl">
+        {/* Barre latérale gauche façon Discord */}
+        <aside className="flex w-[240px] shrink-0 flex-col border-r border-[var(--mp-hairline)] bg-[var(--mp-rail)] sm:w-[258px]">
+          {/* Carte profil */}
+          <div className="px-3.5 pb-3 pt-4">
+            <button
+              type="button"
+              onClick={() => scrollToAccountAnchor("account-identity")}
+              className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-[var(--mp-rail-hover)]"
+            >
+              <AvatarWithStatus
+                name={displayName}
+                initials={initials}
+                src={account?.avatarUrl}
+                size="md"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[14px] font-semibold text-[var(--mp-ink)]">
+                  {displayName}
+                </p>
+                <p className="mt-0.5 flex items-center gap-1 text-[12px] text-[var(--mp-muted)]">
+                  <span className="truncate">Modifier l'identité</span>
+                  <Pencil className="h-3 w-3 shrink-0" />
+                </p>
+              </div>
+            </button>
 
-      <div className="mp-scroll flex-1 overflow-y-auto px-7 py-6">
-        <div className="mx-auto max-w-[680px] space-y-8">
-          {/* Compte */}
-          {account && (
-            <section className="space-y-4">
-              <h2 className="text-[14px] font-semibold text-[var(--mp-ink)]">Compte</h2>
-              <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-4">
-                <div className="flex min-w-0 items-center gap-3">
-                  <AvatarWithStatus
-                    name={account.displayName || account.username}
-                    initials={initials}
-                    src={account.avatarUrl}
-                    size="md"
-                  />
-                  <div className="min-w-0">
-                    <p className="truncate text-[14px] font-semibold text-[var(--mp-ink)]">
-                      {account.displayName || account.username}
+            {/* Recherche */}
+            <div className="relative mt-2.5">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--mp-muted)]" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Rechercher"
+                aria-label="Rechercher un paramètre"
+                className="h-8 w-full rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] pl-8 pr-7 text-[13px] text-[var(--mp-ink)] placeholder:text-[var(--mp-muted)] outline-none transition-colors focus:border-[var(--mp-signal)]"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Effacer la recherche"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Sections */}
+          <nav
+            aria-label="Sections des paramètres"
+            className="mp-scroll flex-1 space-y-5 overflow-y-auto px-3 pb-4 pt-1"
+          >
+            {filteredGroups.length === 0 ? (
+              <p className="px-2.5 py-6 text-center text-[12.5px] text-[var(--mp-muted)]">
+                Aucun paramètre trouvé pour « {query} ».
+              </p>
+            ) : (
+              filteredGroups.map((group) => (
+                <div key={group.label} className="space-y-0.5">
+                  <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--mp-muted)]">
+                    {group.label}
+                  </p>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = section === item.id;
+                    return (
+                      <div key={item.id} className="space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => selectSection(item.id)}
+                          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13.5px] transition-colors ${
+                            active
+                              ? "bg-[var(--mp-rail-active)] font-medium text-[var(--mp-ink)]"
+                              : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+                          }`}
+                        >
+                          <Icon className="h-[16px] w-[16px] shrink-0" strokeWidth={active ? 2.1 : 1.8} />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+
+                        {/* Sous-sections avec trait indicateur vertical comme sur Discord */}
+                        {item.children && (active || normalizedQuery.length > 0) && (
+                          <div className="ml-4 border-l border-[var(--mp-hairline)] pl-2.5 pt-0.5">
+                            {item.children.map((child) => {
+                              const subActive = active && accountSub === child.id;
+                              return (
+                                <button
+                                  key={child.id}
+                                  type="button"
+                                  onClick={() => scrollToAccountAnchor(child.id)}
+                                  className={`relative flex w-full items-center rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors ${
+                                    subActive
+                                      ? "font-medium text-[var(--mp-ink)]"
+                                      : "text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
+                                  }`}
+                                >
+                                  {subActive && (
+                                    <span className="absolute -left-[11px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[var(--mp-signal)]" />
+                                  )}
+                                  <span className="truncate">{child.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))
+            )}
+          </nav>
+
+          {/* Bas de barre latérale */}
+          <div className="border-t border-[var(--mp-hairline)] px-3 py-3">
+            {account && (
+              <button
+                type="button"
+                onClick={async () => {
+                  onClose();
+                  await onLogout();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-rose-500 transition-colors hover:bg-rose-500/10"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span>Déconnexion</span>
+              </button>
+            )}
+            <p className="mt-1.5 px-2.5 text-[11px] text-[var(--mp-muted)]">
+              MagicPlus {snapshot.version}
+            </p>
+          </div>
+        </aside>
+
+        {/* Panneau de contenu droit */}
+        <section className="flex min-w-0 flex-1 flex-col bg-[var(--mp-canvas)]">
+          {/* En-tête fixe avec titre et bouton fermer */}
+          <header className="flex h-[56px] shrink-0 items-center justify-between border-b border-[var(--mp-hairline)] px-7">
+            <h2 className="text-[15.5px] font-semibold tracking-[-0.01em] text-[var(--mp-ink)]">
+              {activeItem.label}
+            </h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer les paramètres"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--mp-muted)] transition-colors hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+            >
+              <X className="h-[18px] w-[18px]" />
+            </button>
+          </header>
+
+          {/* Contenu scrollable */}
+          <div
+            ref={contentRef}
+            onScroll={handleContentScroll}
+            className="mp-scroll flex-1 overflow-y-auto px-7 py-7 sm:px-9"
+          >
+            <div className="mx-auto max-w-[680px]">
+              {/* === COMPTE === */}
+              {section === "account" && (
+                <div className="space-y-9 pb-16">
+                  {/* Sous-section 1 : Infos du compte */}
+                  <div
+                    ref={(el) => {
+                      anchorRefs.current["account-info"] = el;
+                    }}
+                    className="scroll-mt-6"
+                  >
+                    <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                      Infos du compte
+                    </h3>
+                    <div className="mt-3 divide-y divide-[var(--mp-hairline)] border-b border-[var(--mp-hairline)]">
+                      <SettingRow label="Nom d'utilisateur">
+                        <span className="text-[13.5px] text-[var(--mp-muted)]">
+                          @{account?.username || "local"}
+                        </span>
+                      </SettingRow>
+                      <SettingRow label="Nom affiché">
+                        <span className="text-[13.5px] font-medium text-[var(--mp-ink)]">
+                          {displayName}
+                        </span>
+                      </SettingRow>
+                      <SettingRow
+                        label="Type de compte"
+                        description={
+                          account?.isDiscord
+                            ? "Synchronisé avec votre compte Discord."
+                            : "Profil local sur cet appareil."
+                        }
+                      >
+                        <Chip
+                          size="sm"
+                          variant="soft"
+                          color={account?.isDiscord ? "accent" : "default"}
+                        >
+                          {account?.isDiscord ? "Discord" : "Local"}
+                        </Chip>
+                      </SettingRow>
+                      {account && (
+                        <SettingRow
+                          label="Session"
+                          description="Déconnectez ce compte de MagicPlus sur cet appareil."
+                        >
+                          <Button
+                            size="sm"
+                            variant="danger-soft"
+                            onPress={async () => {
+                              onClose();
+                              await onLogout();
+                            }}
+                          >
+                            <LogOut className="h-3.5 w-3.5" />
+                            Déconnecter
+                          </Button>
+                        </SettingRow>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Sous-section 2 : Appareil et sécurité */}
+                  <div
+                    ref={(el) => {
+                      anchorRefs.current["account-security"] = el;
+                    }}
+                    className="scroll-mt-6"
+                  >
+                    <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                      Appareil et sécurité
+                    </h3>
+                    <div className="mt-3 divide-y divide-[var(--mp-hairline)] border-b border-[var(--mp-hairline)]">
+                      <SettingRow
+                        label="Empreinte de cet appareil"
+                        description="Permet de vérifier l'identité cryptographique lors de l'appairage."
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setShowFullFingerprint((v) => !v)}
+                          className="font-mono text-[12px] text-[var(--mp-signal)] hover:underline"
+                        >
+                          {showFullFingerprint ? fingerprint : shortFingerprint}
+                        </button>
+                        <Button
+                          isIconOnly
+                          size="sm"
+                          variant="ghost"
+                          aria-label="Copier l'empreinte"
+                          onPress={() => onCopyText(fingerprint, "Empreinte copiée")}
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </Button>
+                      </SettingRow>
+                      <SettingRow
+                        label="Appareils associés"
+                        description="Gérez les appareils de confiance dans Réseau et appareils."
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenNetwork();
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-[var(--mp-ink)] transition-colors hover:bg-[var(--mp-rail-hover)]"
+                        >
+                          <span className="text-[var(--mp-muted)]">
+                            {trustedPeers.length}{" "}
+                            {trustedPeers.length > 1 ? "appareils" : "appareil"}
+                          </span>
+                          <ChevronRight className="h-4 w-4 text-[var(--mp-muted)]" />
+                        </button>
+                      </SettingRow>
+                      <SettingRow label="Plateforme">
+                        <span className="text-[13px] capitalize text-[var(--mp-muted)]">
+                          {snapshot.devicePlatform || snapshot.runtime}
+                        </span>
+                      </SettingRow>
+                    </div>
+                  </div>
+
+                  {/* Sous-section 3 : Identité */}
+                  <div
+                    ref={(el) => {
+                      anchorRefs.current["account-identity"] = el;
+                    }}
+                    className="scroll-mt-6"
+                  >
+                    <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                      Identité
+                    </h3>
+                    <p className="mt-1 text-[13px] text-[var(--mp-muted)]">
+                      Personnalisez le nom de cet appareil et le pseudo visible par vos contacts.
                     </p>
-                    <p className="truncate text-[12.5px] text-[var(--mp-muted)]">
-                      @{account.username} {account.isDiscord ? "(compte Discord)" : ""}
-                    </p>
+                    <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                      <TextField value={deviceName} onChange={setDeviceName} name="device-name">
+                        <Label>Nom de cet appareil</Label>
+                        <Input />
+                      </TextField>
+                      <TextField value={pseudo} onChange={setPseudo} name="pseudo">
+                        <Label>Pseudo affiché</Label>
+                        <Input placeholder="Optionnel" />
+                      </TextField>
+                    </div>
+                    <div className="mt-4 flex items-center gap-3">
+                      <Button
+                        size="sm"
+                        variant={hasProfileChanges ? "primary" : "outline"}
+                        isDisabled={!hasProfileChanges && !saved}
+                        onPress={async () => {
+                          await onSaveProfile({ deviceName, pseudo });
+                          setSaved(true);
+                          setTimeout(() => setSaved(false), 2000);
+                        }}
+                      >
+                        Enregistrer
+                      </Button>
+                      {hasProfileChanges && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => {
+                            setDeviceName(snapshot.settings.deviceName);
+                            setPseudo(snapshot.settings.pseudo);
+                          }}
+                        >
+                          Annuler
+                        </Button>
+                      )}
+                      {saved && (
+                        <span className="text-[12.5px] font-medium text-[var(--mp-lan)]">
+                          Enregistré
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
-                <Button size="sm" variant="danger-soft" onPress={() => void onLogout()}>
-                  <LogOut className="h-3.5 w-3.5" />
-                  Déconnecter
-                </Button>
-              </div>
-            </section>
-          )}
+              )}
 
-          <Separator />
-
-          {/* Profil appareil */}
-          <section className="space-y-4">
-            <h2 className="text-[14px] font-semibold text-[var(--mp-ink)]">Identité</h2>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <TextField value={deviceName} onChange={setDeviceName} name="device-name">
-                <Label>Nom de cet appareil</Label>
-                <Input />
-              </TextField>
-              <TextField value={pseudo} onChange={setPseudo} name="pseudo">
-                <Label>Pseudo affiché</Label>
-                <Input placeholder="Optionnel" />
-              </TextField>
-            </div>
-            <div className="flex items-center gap-3">
-              <Button
-                size="sm"
-                variant="outline"
-                onPress={async () => {
-                  await onSaveProfile({ deviceName, pseudo });
-                  setSaved(true);
-                  setTimeout(() => setSaved(false), 2000);
-                }}
-              >
-                Enregistrer
-              </Button>
-              {saved && <span className="text-[12.5px] text-[var(--mp-lan)]">Enregistré</span>}
-            </div>
-          </section>
-
-          <Separator />
-
-          {/* Apparence */}
-          <section className="space-y-3">
-            <h2 className="text-[14px] font-semibold text-[var(--mp-ink)]">Apparence</h2>
-            <div className="inline-flex rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-1">
-              {themes.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => void onUpdateSettings({ theme: t.id })}
-                  className={`rounded-md px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
-                    snapshot.settings.theme === t.id
-                      ? "bg-[var(--mp-canvas)] text-[var(--mp-ink)] shadow-xs"
-                      : "text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <Separator />
-
-          {/* Préférences */}
-          <section className="space-y-4">
-            <h2 className="text-[14px] font-semibold text-[var(--mp-ink)]">Préférences</h2>
-
-            <Switch
-              isSelected={snapshot.settings.notifDirect}
-              onChange={(checked) => void onUpdateSettings({ notifDirect: checked })}
-            >
-              <Switch.Content>
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                Notifications pour les messages privés
-              </Switch.Content>
-            </Switch>
-
-            <Switch
-              isSelected={snapshot.settings.notifPreview}
-              onChange={(checked) => void onUpdateSettings({ notifPreview: checked })}
-            >
-              <Switch.Content>
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                Afficher l'aperçu du message dans les notifications
-              </Switch.Content>
-            </Switch>
-
-            <Switch
-              isSelected={snapshot.settings.autoCopyReceived}
-              onChange={(checked) => void onUpdateSettings({ autoCopyReceived: checked })}
-            >
-              <Switch.Content>
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                Copier automatiquement le texte reçu dans le presse-papiers
-              </Switch.Content>
-            </Switch>
-
-            <div className="flex items-center justify-between gap-4 pt-2">
-              <div className="min-w-0">
-                <p className="text-[13.5px] font-medium text-[var(--mp-ink)]">
-                  Dossier des fichiers reçus
-                </p>
-                <p className="truncate text-[12.5px] text-[var(--mp-muted)]">
-                  {snapshot.settings.receiveFolder}
-                </p>
-              </div>
-              <Button size="sm" variant="outline" onPress={() => void onChooseFolder()}>
-                <FolderOpen className="h-3.5 w-3.5" />
-                Choisir
-              </Button>
-            </div>
-          </section>
-
-          <Separator />
-
-          {/* Réseau avancé (déplacé depuis Réseau et appareils) */}
-          <section className="space-y-3">
-            <h2 className="text-[14px] font-semibold text-[var(--mp-ink)]">Réseau avancé</h2>
-            <Disclosure isExpanded={advancedOpen} onExpandedChange={setAdvancedOpen}>
-              <Disclosure.Heading>
-                <Button slot="trigger" size="sm" variant="outline">
-                  Options réseau avancées
-                  <Disclosure.Indicator />
-                </Button>
-              </Disclosure.Heading>
-              <Disclosure.Content>
-                <Disclosure.Body className="mt-3 space-y-4 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-4">
-                  <p className="text-[12.5px] text-[var(--mp-muted)]">
-                    MagicPlus échange déjà les adresses locales automatiquement avec vos amis.
-                    Utilisez ce champ uniquement sur un réseau très restreint.
+              {/* === NOTIFICATIONS === */}
+              {section === "notifications" && (
+                <div>
+                  <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                    Alertes et sons
+                  </h3>
+                  <p className="mt-1 text-[13px] text-[var(--mp-muted)]">
+                    Choisissez comment MagicPlus vous prévient lorsqu'un message arrive.
                   </p>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!manualInput.trim()) return;
-                      onAddManual(manualInput.trim());
-                      setManualInput("");
-                    }}
-                    className="flex items-center gap-2"
-                  >
-                    <Input
-                      value={manualInput}
-                      onChange={(e) => setManualInput(e.target.value)}
-                      placeholder="ex. 192.168.1.20"
-                      className="max-w-xs"
-                    />
-                    <Button type="submit" size="sm" variant="outline">
-                      Ajouter
-                    </Button>
-                  </form>
-                  {snapshot.manualAddresses.length > 0 && (
-                    <div className="divide-y divide-[var(--mp-hairline)] pt-1">
-                      {snapshot.manualAddresses.map((m) => (
-                        <div key={m.address} className="flex items-center justify-between py-2">
-                          <div>
-                            <p className="text-[13px] font-medium text-[var(--mp-ink)]">
-                              {m.address}
-                            </p>
-                            <p className="text-[12px] text-[var(--mp-muted)]">{m.status}</p>
+                  <div className="mt-4 divide-y divide-[var(--mp-hairline)] border-b border-[var(--mp-hairline)]">
+                    <SettingRow
+                      label="Notifications pour les messages privés"
+                      description="Affiche une alerte système lors de la réception d'un nouveau message."
+                    >
+                      <Switch
+                        isSelected={snapshot.settings.notifDirect}
+                        onChange={(checked) => void onUpdateSettings({ notifDirect: checked })}
+                        aria-label="Notifications pour les messages privés"
+                      >
+                        <Switch.Content>
+                          <Switch.Control>
+                            <Switch.Thumb />
+                          </Switch.Control>
+                        </Switch.Content>
+                      </Switch>
+                    </SettingRow>
+                    <SettingRow
+                      label="Aperçu du message"
+                      description="Inclut un extrait du texte directement dans la notification."
+                    >
+                      <Switch
+                        isSelected={snapshot.settings.notifPreview}
+                        onChange={(checked) => void onUpdateSettings({ notifPreview: checked })}
+                        aria-label="Aperçu du message"
+                      >
+                        <Switch.Content>
+                          <Switch.Control>
+                            <Switch.Thumb />
+                          </Switch.Control>
+                        </Switch.Content>
+                      </Switch>
+                    </SettingRow>
+                    <SettingRow
+                      label="Sons de notification"
+                      description="Joue un signal sonore discret à la réception."
+                    >
+                      <Switch
+                        isSelected={snapshot.settings.notifSound}
+                        onChange={(checked) => void onUpdateSettings({ notifSound: checked })}
+                        aria-label="Sons de notification"
+                      >
+                        <Switch.Content>
+                          <Switch.Control>
+                            <Switch.Thumb />
+                          </Switch.Control>
+                        </Switch.Content>
+                      </Switch>
+                    </SettingRow>
+                  </div>
+                </div>
+              )}
+
+              {/* === APPARENCE === */}
+              {section === "appearance" && (
+                <div className="space-y-6">
+                  <div>
+                    <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                      Thème
+                    </h3>
+                    <p className="mt-1 text-[13px] text-[var(--mp-muted)]">
+                      Sélectionnez l'apparence générale de l'interface.
+                    </p>
+                  </div>
+                  <div className="grid gap-3.5 sm:grid-cols-3">
+                    {themes.map((t) => {
+                      const active = snapshot.settings.theme === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => void onUpdateSettings({ theme: t.id })}
+                          className={`group rounded-xl border p-3 text-left transition-all ${
+                            active
+                              ? "border-[var(--mp-signal)] bg-[var(--mp-signal-soft)] ring-1 ring-[var(--mp-signal)]"
+                              : "border-[var(--mp-hairline)] bg-[var(--mp-rail)] hover:border-[var(--mp-muted)]"
+                          }`}
+                        >
+                          <div
+                            className={`flex h-20 overflow-hidden rounded-lg border ${t.previewBg}`}
+                          >
+                            <div className={`w-6 shrink-0 ${t.previewRail}`} />
+                            <div className="flex flex-1 flex-col justify-center gap-1.5 px-2.5">
+                              <span className={`h-2 w-14 rounded-full ${t.previewBar}`} />
+                              <span className={`h-1.5 w-20 rounded-full opacity-60 ${t.previewBar}`} />
+                              <span className={`h-1.5 w-10 rounded-full opacity-40 ${t.previewBar}`} />
+                            </div>
                           </div>
-                          <Button size="sm" variant="ghost" onPress={() => onRemoveManual(m.address)}>
-                            Retirer
-                          </Button>
-                        </div>
-                      ))}
+                          <p className="mt-2.5 text-[13.5px] font-semibold text-[var(--mp-ink)]">
+                            {t.label}
+                          </p>
+                          <p className="text-[12px] text-[var(--mp-muted)]">{t.hint}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* === TRANSFERTS ET FICHIERS === */}
+              {section === "transfers" && (
+                <div>
+                  <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                    Stockage et presse-papiers
+                  </h3>
+                  <p className="mt-1 text-[13px] text-[var(--mp-muted)]">
+                    Définissez où enregistrer vos fichiers reçus et le comportement du presse-papiers.
+                  </p>
+                  <div className="mt-4 divide-y divide-[var(--mp-hairline)] border-b border-[var(--mp-hairline)]">
+                    <SettingRow
+                      label="Dossier des fichiers reçus"
+                      description={snapshot.settings.receiveFolder}
+                    >
+                      <Button size="sm" variant="outline" onPress={() => void onChooseFolder()}>
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        Choisir
+                      </Button>
+                    </SettingRow>
+                    <SettingRow
+                      label="Copie automatique du texte reçu"
+                      description="Place automatiquement le dernier texte partagé dans votre presse-papiers."
+                    >
+                      <Switch
+                        isSelected={snapshot.settings.autoCopyReceived}
+                        onChange={(checked) => void onUpdateSettings({ autoCopyReceived: checked })}
+                        aria-label="Copie automatique du texte reçu"
+                      >
+                        <Switch.Content>
+                          <Switch.Control>
+                            <Switch.Thumb />
+                          </Switch.Control>
+                        </Switch.Content>
+                      </Switch>
+                    </SettingRow>
+                  </div>
+                </div>
+              )}
+
+              {/* === RÉSEAU AVANCÉ === */}
+              {section === "network" && (
+                <div className="space-y-8">
+                  <div>
+                    <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                      État du relais
+                    </h3>
+                    <div className="mt-3 divide-y divide-[var(--mp-hairline)] border-b border-[var(--mp-hairline)]">
+                      <SettingRow
+                        label="Serveur relais"
+                        description={snapshot.relay.url || "Configuration par défaut"}
+                      >
+                        <Chip
+                          size="sm"
+                          variant="soft"
+                          color={snapshot.relay.connected ? "success" : "warning"}
+                        >
+                          {snapshot.relay.connected ? "Connecté" : "Hors ligne"}
+                        </Chip>
+                      </SettingRow>
+                      <SettingRow
+                        label="Connexions LAN directes"
+                        description="MagicPlus bascule automatiquement en direct dès que deux appareils partagent le même réseau."
+                      >
+                        <span className="text-[13px] font-medium text-[var(--mp-ink)]">
+                          {snapshot.directLanCount} active{snapshot.directLanCount > 1 ? "s" : ""}
+                        </span>
+                      </SettingRow>
                     </div>
-                  )}
-                  {snapshot.localAddresses.length > 0 && (
-                    <div className="border-t border-[var(--mp-hairline)] pt-3">
-                      <p className="mb-1.5 text-[12px] font-medium text-[var(--mp-muted)]">
-                        Adresses locales de cet appareil
+                  </div>
+
+                  <div>
+                    <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                      Adresses IP manuelles
+                    </h3>
+                    <p className="mt-1 text-[13px] text-[var(--mp-muted)]">
+                      MagicPlus échange déjà les adresses locales automatiquement avec vos amis.
+                      Utilisez ce champ uniquement sur un réseau très restreint.
+                    </p>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!manualInput.trim()) return;
+                        onAddManual(manualInput.trim());
+                        setManualInput("");
+                      }}
+                      className="mt-4 flex flex-wrap items-center gap-2.5"
+                    >
+                      <Input
+                        value={manualInput}
+                        onChange={(e) => setManualInput(e.target.value)}
+                        placeholder="ex. 192.168.1.20"
+                        className="max-w-xs"
+                        aria-label="Adresse IP manuelle"
+                      />
+                      <Button type="submit" size="sm" variant="primary">
+                        Ajouter
+                      </Button>
+                    </form>
+
+                    {snapshot.manualAddresses.length > 0 ? (
+                      <div className="mt-4 divide-y divide-[var(--mp-hairline)] border-t border-b border-[var(--mp-hairline)]">
+                        {snapshot.manualAddresses.map((m) => (
+                          <div
+                            key={m.address}
+                            className="flex items-center justify-between gap-3 py-3"
+                          >
+                            <div>
+                              <p className="font-mono text-[13px] font-medium text-[var(--mp-ink)]">
+                                {m.address}
+                              </p>
+                              <p className="text-[12px] text-[var(--mp-muted)]">{m.status}</p>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onPress={() => onRemoveManual(m.address)}
+                            >
+                              Retirer
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mt-4 text-[12.5px] text-[var(--mp-muted)]">
+                        Aucune adresse IP manuelle configurée.
                       </p>
-                      <div className="flex flex-wrap gap-1.5">
+                    )}
+                  </div>
+
+                  {snapshot.localAddresses.length > 0 && (
+                    <div>
+                      <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                        Adresses locales de cet appareil
+                      </h3>
+                      <p className="mt-1 text-[13px] text-[var(--mp-muted)]">
+                        Cliquez sur une adresse pour la copier.
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
                         {snapshot.localAddresses.map((ip) => (
-                          <Chip key={ip} size="sm" variant="soft" color="default">
-                            {ip}
-                          </Chip>
+                          <button
+                            key={ip}
+                            type="button"
+                            onClick={() => onCopyText(ip, `Adresse ${ip} copiée`)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-rail)] px-3 py-1.5 font-mono text-[12.5px] text-[var(--mp-ink)] transition-colors hover:border-[var(--mp-signal)]"
+                          >
+                            <span>{ip}</span>
+                            <Copy className="h-3 w-3 text-[var(--mp-muted)]" />
+                          </button>
                         ))}
                       </div>
                     </div>
                   )}
-                </Disclosure.Body>
-              </Disclosure.Content>
-            </Disclosure>
-          </section>
+                </div>
+              )}
 
-          <Separator />
+              {/* === MISES À JOUR ET INFOS === */}
+              {section === "about" && (
+                <div className="space-y-7">
+                  <div>
+                    <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                      Mises à jour
+                    </h3>
+                    <div className="mt-3 divide-y divide-[var(--mp-hairline)] border-b border-[var(--mp-hairline)]">
+                      <SettingRow
+                        label="Mises à jour automatiques"
+                        description="Vérifie et applique automatiquement les nouvelles versions stables."
+                      >
+                        <Switch
+                          isSelected={snapshot.settings.autoUpdate}
+                          onChange={(checked) => void onUpdateSettings({ autoUpdate: checked })}
+                          aria-label="Mises à jour automatiques"
+                        >
+                          <Switch.Content>
+                            <Switch.Control>
+                              <Switch.Thumb />
+                            </Switch.Control>
+                          </Switch.Content>
+                        </Switch>
+                      </SettingRow>
+                    </div>
+                  </div>
 
-          {/* À propos */}
-          <section className="space-y-1.5 text-[12.5px] text-[var(--mp-muted)]">
-            <p className="font-medium text-[var(--mp-ink)]">MagicPlus {snapshot.version}</p>
-            <p>
-              Chiffrement de bout en bout, serveur sécurisé et accélération locale automatique.
-            </p>
-          </section>
-        </div>
+                  <div>
+                    <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                      À propos de MagicPlus
+                    </h3>
+                    <div className="mt-4 flex items-center gap-4 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-5">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--mp-ink)] text-[var(--mp-canvas)]">
+                        <MagicPlusLogo size={26} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[15px] font-semibold text-[var(--mp-ink)]">
+                          MagicPlus {snapshot.version}
+                        </p>
+                        <p className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--mp-muted)]">
+                          Chiffrement de bout en bout, serveur sécurisé et accélération locale
+                          automatique.
+                        </p>
+                        <p className="mt-1 text-[11.5px] text-[var(--mp-muted)]">
+                          Mode : {snapshot.runtime === "desktop" ? "Application bureau" : "Web"}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   );

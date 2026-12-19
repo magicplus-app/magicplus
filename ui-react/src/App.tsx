@@ -8,7 +8,7 @@ import { FriendsView } from "./components/FriendsView";
 import { NetworkView } from "./components/NetworkView";
 import { TransfersView } from "./components/TransfersView";
 import { ClipboardView } from "./components/ClipboardView";
-import { SettingsView } from "./components/SettingsView";
+import { SettingsModal } from "./components/SettingsView";
 import { MagicPlusLogo } from "./components/MagicPlusLogo";
 
 function applyDocumentTheme(mode: ThemeMode) {
@@ -26,6 +26,7 @@ export function App() {
   const [transport, setTransport] = useState<MagicPlusTransport | null>(null);
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [page, setPage] = useState<PageId>("chat");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [localTheme, setLocalTheme] = useState<ThemeMode>("light");
@@ -152,6 +153,8 @@ export function App() {
     <AppShell
       page={page}
       onNavigate={setPage}
+      settingsOpen={settingsOpen}
+      onOpenSettings={() => setSettingsOpen(true)}
       unreadChat={snapshot.chatUnread}
       pendingFriends={snapshot.social.incoming.length}
       directLanCount={snapshot.directLanCount}
@@ -340,27 +343,31 @@ export function App() {
         />
       )}
 
-      {page === "settings" && (
-        <SettingsView
-          snapshot={snapshot}
-          onSaveProfile={async (data) => {
-            await runAction(() => transport.saveProfile(data));
-          }}
-          onUpdateSettings={async (patch) => {
-            if (patch.theme) setLocalTheme(patch.theme);
-            await runAction(() => transport.updateSettings(patch));
-          }}
-          onChooseFolder={async () => {
-            const folder = await transport.chooseReceiveFolder();
-            if (folder) await reload(transport, activeConvId);
-          }}
-          onAddManual={(addr) => void runAction(() => transport.addManualAddress(addr))}
-          onRemoveManual={(addr) => void runAction(() => transport.removeManualAddress(addr))}
-          onLogout={async () => {
-            await runAction(() => transport.logout());
-          }}
-        />
-      )}
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        snapshot={snapshot}
+        onSaveProfile={async (data) => {
+          await runAction(() => transport.saveProfile(data));
+        }}
+        onUpdateSettings={async (patch) => {
+          if (patch.theme) setLocalTheme(patch.theme);
+          await runAction(() => transport.updateSettings(patch));
+        }}
+        onChooseFolder={async () => {
+          const folder = await transport.chooseReceiveFolder();
+          if (folder) await reload(transport, activeConvId);
+        }}
+        onAddManual={(addr) => void runAction(() => transport.addManualAddress(addr))}
+        onRemoveManual={(addr) => void runAction(() => transport.removeManualAddress(addr))}
+        onCopyText={(text, label) =>
+          void runAction(() => transport.copyText(text), label ?? "Copié")
+        }
+        onOpenNetwork={() => setPage("network")}
+        onLogout={async () => {
+          await runAction(() => transport.logout());
+        }}
+      />
 
       {toast && (
         <div className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-4 py-2.5 text-[13px] font-medium text-[var(--mp-ink)] shadow-lg">
