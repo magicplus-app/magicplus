@@ -330,7 +330,7 @@ export function SettingsModal({
       previewBg:
         "bg-[linear-gradient(135deg,#ffffff_50%,#111113_50%)] border-zinc-400/50",
       previewRail: "bg-zinc-500/35",
-      previewBar: "bg-blue-500",
+      previewBar: "bg-neutral-500",
     },
   ];
 

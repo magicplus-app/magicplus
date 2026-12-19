@@ -180,7 +180,7 @@ export function ChatView({
               {conv.preview || "Aucun message"}
             </span>
             {conv.unread > 0 && (
-              <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[6px] bg-[var(--mp-signal)] px-1.5 text-[10.5px] font-semibold text-white">
+              <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[6px] bg-[var(--mp-signal)] px-1.5 text-[10.5px] font-semibold text-[var(--mp-signal-ink)]">
                 {conv.unread}
               </span>
             )}

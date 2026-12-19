@@ -6,99 +6,124 @@
   [data-theme="light"],
   .light {
     color-scheme: light;
-    --mp-frame: #fafafa;
-    --mp-canvas: #fafafa;
-    --mp-rail: #f2f3f5;
-    --mp-rail-hover: #e8eaee;
-    --mp-rail-active: #dfe2e7;
-    --mp-hairline: #e3e5ea;
-    --mp-ink: #16181d;
-    --mp-muted: #656a76;
-    --mp-signal: #2f66cc;
-    --mp-signal-soft: #eef3fc;
+    --mp-frame: #f9f9f9;
+    --mp-canvas: #f9f9f9;
+    --mp-rail: #f0f0f0;
+    --mp-rail-hover: #e6e6e6;
+    --mp-rail-active: #dcdcdc;
+    --mp-hairline: #e0e0e0;
+    --mp-ink: #171717;
+    --mp-muted: #666666;
+    --mp-signal: #222222;
+    --mp-signal-ink: #ffffff;
+    --mp-signal-soft: #ececec;
     --mp-lan: #1f7a4a;
-    --mp-lan-soft: #edf6f1;
+    --mp-lan-soft: #edf5f0;
     --mp-discord: #5662dc;
 
     /* Jetons sémantiques HeroUI v3 : rayons modérés */
     --radius: 0.375rem;
     --field-radius: 0.5rem;
-    --background: #fafafa;
-    --foreground: #16181d;
+    --background: #f9f9f9;
+    --foreground: #171717;
     --surface: #ffffff;
-    --surface-secondary: #f3f4f6;
-    --muted: #656a76;
-    --border: #dde0e6;
-    --accent: #2f66cc;
+    --surface-secondary: #f2f2f2;
+    --muted: #666666;
+    --border: #dcdcdc;
+    --accent: #222222;
     --accent-foreground: #ffffff;
+    --accent-soft-foreground: #171717;
     --success: #1f7a4a;
     --success-foreground: #ffffff;
-    --default: #eceef2;
-    --default-foreground: #16181d;
+    --default: #ebebeb;
+    --default-foreground: #171717;
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
+    /* Bouton primaire graphite pur */
+    --mp-btn-primary-bg: linear-gradient(180deg, #2b2b2b 0%, #171717 100%);
+    --mp-btn-primary-hover: linear-gradient(180deg, #363636 0%, #202020 100%);
+    --mp-btn-primary-active: linear-gradient(180deg, #141414 0%, #1e1e1e 100%);
+    --mp-btn-primary-border: #0e0e0e;
+    --mp-btn-primary-border-hover: #0a0a0a;
+    --mp-btn-primary-ink: #ffffff;
+    --mp-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.14);
+    --mp-btn-primary-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 6px rgba(0, 0, 0, 0.18);
+    --mp-btn-primary-shadow-active: inset 0 2px 3px rgba(0, 0, 0, 0.3);
+
     /* Surface des boutons tactiles */
-    --mp-btn-outline-bg: linear-gradient(180deg, #ffffff 0%, #f5f6f8 100%);
-    --mp-btn-outline-hover: linear-gradient(180deg, #ffffff 0%, #eceef2 100%);
-    --mp-btn-outline-active: linear-gradient(180deg, #e9ebef 0%, #f1f2f5 100%);
-    --mp-btn-outline-border: #d5d9e0;
-    --mp-btn-outline-border-hover: #c1c6d0;
-    --mp-btn-outline-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(15, 23, 42, 0.04);
-    --mp-btn-outline-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 1), 0 2px 4px rgba(15, 23, 42, 0.06);
-    --mp-btn-outline-shadow-active: inset 0 1.5px 2px rgba(15, 23, 42, 0.08);
-    --mp-btn-secondary-bg: linear-gradient(180deg, #f3f4f7 0%, #e7e9ee 100%);
-    --mp-btn-secondary-hover: linear-gradient(180deg, #f8f9fb 0%, #e0e3e9 100%);
-    --mp-btn-secondary-active: linear-gradient(180deg, #dfe2e8 0%, #e9ebef 100%);
-    --mp-btn-secondary-border: #d6dae1;
-    --mp-dock-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.03);
+    --mp-btn-outline-bg: linear-gradient(180deg, #ffffff 0%, #f5f5f5 100%);
+    --mp-btn-outline-hover: linear-gradient(180deg, #ffffff 0%, #ececec 100%);
+    --mp-btn-outline-active: linear-gradient(180deg, #e8e8e8 0%, #f0f0f0 100%);
+    --mp-btn-outline-border: #d4d4d4;
+    --mp-btn-outline-border-hover: #bdbdbd;
+    --mp-btn-outline-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(0, 0, 0, 0.04);
+    --mp-btn-outline-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 1), 0 2px 4px rgba(0, 0, 0, 0.06);
+    --mp-btn-outline-shadow-active: inset 0 1.5px 2px rgba(0, 0, 0, 0.08);
+    --mp-btn-secondary-bg: linear-gradient(180deg, #f2f2f2 0%, #e6e6e6 100%);
+    --mp-btn-secondary-hover: linear-gradient(180deg, #f7f7f7 0%, #dfdfdf 100%);
+    --mp-btn-secondary-active: linear-gradient(180deg, #dedede 0%, #e8e8e8 100%);
+    --mp-btn-secondary-border: #d4d4d4;
+    --mp-dock-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 18px rgba(0, 0, 0, 0.03);
   }
 
   [data-theme="dark"],
   .dark {
     color-scheme: dark;
-    --mp-frame: #0e0f12;
-    --mp-canvas: #0e0f12;
-    --mp-rail: #141519;
-    --mp-rail-hover: #1c1e24;
-    --mp-rail-active: #23262e;
-    --mp-hairline: #22242c;
-    --mp-ink: #ededf0;
-    --mp-muted: #8a8d98;
-    --mp-signal: #4b82e6;
-    --mp-signal-soft: #172033;
-    --mp-lan: #3ca367;
-    --mp-lan-soft: #122219;
+    --mp-frame: #0f0f0f;
+    --mp-canvas: #0f0f0f;
+    --mp-rail: #161616;
+    --mp-rail-hover: #1f1f1f;
+    --mp-rail-active: #272727;
+    --mp-hairline: #262626;
+    --mp-ink: #ececec;
+    --mp-muted: #8e8e8e;
+    --mp-signal: #dcdcdc;
+    --mp-signal-ink: #111111;
+    --mp-signal-soft: #222222;
+    --mp-lan: #48a870;
+    --mp-lan-soft: #16221b;
     --mp-discord: #5662dc;
 
     --radius: 0.375rem;
     --field-radius: 0.5rem;
-    --background: #0e0f12;
-    --foreground: #ededf0;
-    --surface: #141519;
-    --surface-secondary: #191b20;
-    --muted: #8a8d98;
-    --border: #252730;
-    --accent: #3d72d6;
-    --accent-foreground: #ffffff;
-    --accent-soft-foreground: #9cb9f0;
-    --success: #3ca367;
+    --background: #0f0f0f;
+    --foreground: #ececec;
+    --surface: #161616;
+    --surface-secondary: #1c1c1c;
+    --muted: #8e8e8e;
+    --border: #292929;
+    --accent: #dcdcdc;
+    --accent-foreground: #111111;
+    --accent-soft-foreground: #e5e5e5;
+    --success: #48a870;
     --success-foreground: #07190e;
-    --default: #1d1f26;
-    --default-foreground: #ededf0;
+    --default: #212121;
+    --default-foreground: #ececec;
 
-    --mp-btn-outline-bg: linear-gradient(180deg, #1d1f26 0%, #17181e 100%);
-    --mp-btn-outline-hover: linear-gradient(180deg, #242730 0%, #1c1e25 100%);
-    --mp-btn-outline-active: linear-gradient(180deg, #15161b 0%, #1a1c22 100%);
-    --mp-btn-outline-border: #2a2d36;
-    --mp-btn-outline-border-hover: #3a3e4a;
-    --mp-btn-outline-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.22);
-    --mp-btn-outline-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.28);
-    --mp-btn-outline-shadow-active: inset 0 1.5px 2.5px rgba(0, 0, 0, 0.34);
-    --mp-btn-secondary-bg: linear-gradient(180deg, #21232b 0%, #1a1c22 100%);
-    --mp-btn-secondary-hover: linear-gradient(180deg, #282b34 0%, #20222a 100%);
-    --mp-btn-secondary-active: linear-gradient(180deg, #17181e 0%, #1e2027 100%);
-    --mp-btn-secondary-border: #2d303a;
-    --mp-dock-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.18);
+    /* Bouton primaire platine mat ultra sobre */
+    --mp-btn-primary-bg: linear-gradient(180deg, #ededed 0%, #d4d4d4 100%);
+    --mp-btn-primary-hover: linear-gradient(180deg, #f5f5f5 0%, #dedede 100%);
+    --mp-btn-primary-active: linear-gradient(180deg, #c9c9c9 0%, #d9d9d9 100%);
+    --mp-btn-primary-border: #bdbdbd;
+    --mp-btn-primary-border-hover: #d4d4d4;
+    --mp-btn-primary-ink: #111111;
+    --mp-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 1px 2px rgba(0, 0, 0, 0.35);
+    --mp-btn-primary-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 2px 8px rgba(0, 0, 0, 0.4);
+    --mp-btn-primary-shadow-active: inset 0 1.5px 2.5px rgba(0, 0, 0, 0.22);
+
+    --mp-btn-outline-bg: linear-gradient(180deg, #202020 0%, #191919 100%);
+    --mp-btn-outline-hover: linear-gradient(180deg, #272727 0%, #1f1f1f 100%);
+    --mp-btn-outline-active: linear-gradient(180deg, #161616 0%, #1c1c1c 100%);
+    --mp-btn-outline-border: #2e2e2e;
+    --mp-btn-outline-border-hover: #404040;
+    --mp-btn-outline-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.24);
+    --mp-btn-outline-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.3);
+    --mp-btn-outline-shadow-active: inset 0 1.5px 2.5px rgba(0, 0, 0, 0.36);
+    --mp-btn-secondary-bg: linear-gradient(180deg, #242424 0%, #1c1c1c 100%);
+    --mp-btn-secondary-hover: linear-gradient(180deg, #2b2b2b 0%, #222222 100%);
+    --mp-btn-secondary-active: linear-gradient(180deg, #181818 0%, #202020 100%);
+    --mp-btn-secondary-border: #303030;
+    --mp-dock-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.2);
   }
 
   html,
@@ -146,13 +171,11 @@
 
 .button--primary,
 .mp-btn-primary {
-  background: linear-gradient(180deg, #4f83e3 0%, #3468cb 100%) !important;
-  border: 1px solid #2a57ad !important;
-  color: #ffffff !important;
+  background: var(--mp-btn-primary-bg) !important;
+  border: 1px solid var(--mp-btn-primary-border) !important;
+  color: var(--mp-btn-primary-ink) !important;
   border-radius: 8px !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 1px 2px rgba(0, 0, 0, 0.16) !important;
+  box-shadow: var(--mp-btn-primary-shadow) !important;
   transition:
     background 120ms ease,
     border-color 120ms ease,
@@ -163,21 +186,17 @@
 .button--primary:hover:not(:disabled):not([aria-disabled="true"]),
 .button--primary[data-hovered="true"]:not(:disabled):not([aria-disabled="true"]),
 .mp-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #5c8ee8 0%, #3c72d8 100%) !important;
-  border-color: #254e9c !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 2px 6px rgba(52, 104, 203, 0.24) !important;
+  background: var(--mp-btn-primary-hover) !important;
+  border-color: var(--mp-btn-primary-border-hover) !important;
+  box-shadow: var(--mp-btn-primary-shadow-hover) !important;
 }
 
 .button--primary:active:not(:disabled):not([aria-disabled="true"]),
 .button--primary[data-pressed="true"]:not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]),
 .mp-btn-primary:active:not(:disabled) {
-  background: linear-gradient(180deg, #2d5db8 0%, #3567c9 100%) !important;
-  border-color: #22468d !important;
-  box-shadow:
-    inset 0 2px 3px rgba(0, 0, 0, 0.26),
-    0 0 0 rgba(0, 0, 0, 0) !important;
+  background: var(--mp-btn-primary-active) !important;
+  border-color: var(--mp-btn-primary-border) !important;
+  box-shadow: var(--mp-btn-primary-shadow-active) !important;
   transform: translateY(1px) !important;
 }
 
