@@ -430,6 +430,42 @@
   box-shadow: var(--surface-shadow) !important;
 }
 
+.tabs[data-orientation="vertical"] > .tabs__list-container {
+  background-color: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+}
+
+.tabs[data-orientation="vertical"] .tabs__list {
+  width: 100% !important;
+  padding: 0 !important;
+  gap: 2px;
+}
+
+.tabs[data-orientation="vertical"] .tabs__tab {
+  width: 100% !important;
+  height: 34px;
+  justify-content: space-between !important;
+  padding: 0 10px !important;
+  border-radius: 7px !important;
+  font-size: 13px;
+}
+
+.tabs[data-orientation="vertical"] .tabs__tab:hover:not([data-selected="true"]) {
+  background-color: var(--mp-rail-hover);
+  color: var(--mp-ink);
+}
+
+.tabs[data-orientation="vertical"] .tabs__indicator {
+  border-radius: 7px !important;
+  background-color: var(--mp-rail-active) !important;
+  box-shadow: none !important;
+}
+
+.tabs[data-orientation="vertical"] .tabs__separator {
+  display: none !important;
+}
+
 .search-field__group,
 .select__trigger {
   background-color: var(--field-background) !important;

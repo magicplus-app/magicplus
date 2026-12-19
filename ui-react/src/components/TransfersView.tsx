@@ -35,6 +35,7 @@ import {
   MoreHorizontal,
   Music,
   Play,
+  RefreshCw,
   Send,
   Trash2,
   Upload,
@@ -715,79 +716,119 @@ export function TransfersView({
         </div>
       </header>
 
-      {/* Corps */}
-      <div className="mp-scroll flex-1 overflow-y-auto px-7 py-5">
-        <div className="mx-auto max-w-[960px] space-y-5">
-          {/* Zone de dépôt compacte + raccourci Ctrl+V */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => onSendFiles(targetPeerIds)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onSendFiles(targetPeerIds);
-              }
-            }}
-            className="flex cursor-pointer flex-wrap items-center justify-between gap-4 rounded-[10px] border border-dashed border-[var(--mp-hairline)] bg-[var(--mp-rail)]/65 px-5 py-4 transition-colors hover:border-[var(--mp-signal)]/60 hover:bg-[var(--mp-signal-soft)]/40"
+      {/* Corps en 2 colonnes : filtres à gauche + contenu à droite */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <aside className="mp-scroll hidden w-[216px] shrink-0 flex-col overflow-y-auto border-r border-[var(--mp-hairline)] bg-transparent px-3 py-4 md:flex">
+          <p className="px-2.5 pb-2 text-[11.5px] font-medium text-[var(--mp-muted)]">
+            Filtres
+          </p>
+          <Tabs
+            orientation="vertical"
+            selectedKey={tab}
+            onSelectionChange={(key) => setTab(String(key) as TransferTab)}
+            className="w-full"
           >
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-ink)]">
-                <Upload className="h-4 w-4" />
-              </div>
-              <div>
-                <p className="text-[13.5px] font-medium text-[var(--mp-ink)]">
-                  Glissez des fichiers ici ou cliquez pour parcourir
-                </p>
-                <p className="text-[12px] text-[var(--mp-muted)]">
-                  Chiffrement de bout en bout et passage en LAN direct automatique dès que possible.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-2.5 py-1 text-[11.5px] text-[var(--mp-muted)]">
-              <ClipboardPaste className="h-3.5 w-3.5" />
-              <span>Ctrl+V pour coller une capture</span>
-            </div>
-          </div>
+            <Tabs.ListContainer className="w-full">
+              <Tabs.List aria-label="Filtrer les transferts">
+                {(
+                  [
+                    { id: "all", label: "Tous", count: counts.all, icon: FolderOpen },
+                    { id: "active", label: "En cours", count: counts.active, icon: RefreshCw },
+                    { id: "received", label: "Reçus", count: counts.received, icon: ArrowDown },
+                    { id: "images", label: "Images", count: counts.images, icon: ImageIcon },
+                    { id: "videos", label: "Vidéos", count: counts.videos, icon: Film },
+                    { id: "docs", label: "Documents", count: counts.docs, icon: FileText },
+                    { id: "other", label: "Autres", count: counts.other, icon: Archive },
+                  ] as const
+                ).map(({ id, label, count, icon: Icon }) => (
+                  <Tabs.Tab key={id} id={id}>
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Icon className="h-[15px] w-[15px] shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    <span className="text-[11.5px] tabular-nums text-[var(--mp-muted)]">
+                      {count}
+                    </span>
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                ))}
+              </Tabs.List>
+            </Tabs.ListContainer>
+          </Tabs>
+        </aside>
 
-          {/* Barre d'onglets + recherche + tri + vue */}
-          <div className="flex flex-col gap-3">
-            <div className="overflow-x-auto pb-1">
-              <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(String(key) as TransferTab)}>
-                <Tabs.ListContainer>
-                  <Tabs.List aria-label="Filtrer les transferts">
-                    <Tabs.Tab id="all">
-                      Tous ({counts.all})
-                      <Tabs.Indicator />
-                    </Tabs.Tab>
-                    <Tabs.Tab id="active">
-                      En cours ({counts.active})
-                      <Tabs.Indicator />
-                    </Tabs.Tab>
-                    <Tabs.Tab id="received">
-                      Reçus ({counts.received})
-                      <Tabs.Indicator />
-                    </Tabs.Tab>
-                    <Tabs.Tab id="images">
-                      Images ({counts.images})
-                      <Tabs.Indicator />
-                    </Tabs.Tab>
-                    <Tabs.Tab id="videos">
-                      Vidéos ({counts.videos})
-                      <Tabs.Indicator />
-                    </Tabs.Tab>
-                    <Tabs.Tab id="docs">
-                      Documents ({counts.docs})
-                      <Tabs.Indicator />
-                    </Tabs.Tab>
-                    <Tabs.Tab id="other">
-                      Autres ({counts.other})
-                      <Tabs.Indicator />
-                    </Tabs.Tab>
-                  </Tabs.List>
-                </Tabs.ListContainer>
-              </Tabs>
+        <div className="mp-scroll min-w-0 flex-1 overflow-y-auto px-6 py-5">
+          <div className="mx-auto max-w-[960px] space-y-5">
+            {/* Zone de dépôt compacte + raccourci Ctrl+V */}
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => onSendFiles(targetPeerIds)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSendFiles(targetPeerIds);
+                }
+              }}
+              className="flex cursor-pointer flex-wrap items-center justify-between gap-4 rounded-[10px] border border-dashed border-[var(--mp-hairline)] bg-[var(--mp-rail)]/65 px-5 py-4 transition-colors hover:border-[var(--mp-signal)]/60 hover:bg-[var(--mp-signal-soft)]/40"
+            >
+              <div className="flex items-center gap-3.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-ink)]">
+                  <Upload className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-[13.5px] font-medium text-[var(--mp-ink)]">
+                    Glissez des fichiers ici ou cliquez pour parcourir
+                  </p>
+                  <p className="text-[12px] text-[var(--mp-muted)]">
+                    Chiffrement de bout en bout et passage en LAN direct automatique dès que possible.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-2.5 py-1 text-[11.5px] text-[var(--mp-muted)]">
+                <ClipboardPaste className="h-3.5 w-3.5" />
+                <span>Ctrl+V pour coller une capture</span>
+              </div>
             </div>
+
+            {/* Filtres horizontaux sur écran étroit + recherche + tri + vue */}
+            <div className="flex flex-col gap-3">
+              <div className="overflow-x-auto pb-1 md:hidden">
+                <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(String(key) as TransferTab)}>
+                  <Tabs.ListContainer>
+                    <Tabs.List aria-label="Filtrer les transferts">
+                      <Tabs.Tab id="all">
+                        Tous ({counts.all})
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                      <Tabs.Tab id="active">
+                        En cours ({counts.active})
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                      <Tabs.Tab id="received">
+                        Reçus ({counts.received})
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                      <Tabs.Tab id="images">
+                        Images ({counts.images})
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                      <Tabs.Tab id="videos">
+                        Vidéos ({counts.videos})
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                      <Tabs.Tab id="docs">
+                        Documents ({counts.docs})
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                      <Tabs.Tab id="other">
+                        Autres ({counts.other})
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                    </Tabs.List>
+                  </Tabs.ListContainer>
+                </Tabs>
+              </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="w-full sm:w-80">
@@ -986,6 +1027,7 @@ export function TransfersView({
               </p>
             </div>
           )}
+          </div>
         </div>
       </div>
 
