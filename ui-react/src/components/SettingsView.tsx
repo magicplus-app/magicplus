@@ -518,7 +518,7 @@ export function SettingsModal({
             onScroll={handleContentScroll}
             className="mp-scroll flex-1 overflow-y-auto px-7 py-7 sm:px-9"
           >
-            <div className="mx-auto max-w-[680px]">
+            <div key={section} className="mp-tab-fade mx-auto max-w-[680px]">
               {/* === COMPTE === */}
               {section === "account" && (
                 <div className="space-y-9 pb-16">

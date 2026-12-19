@@ -903,8 +903,9 @@ export function TransfersView({
             </div>
           </div>
 
-          {/* Transferts actifs et récents */}
-          {filteredTransfers.length > 0 && (
+          <div key={tab} className="mp-tab-fade space-y-5">
+            {/* Transferts actifs et récents */}
+            {filteredTransfers.length > 0 && (
             <section className="space-y-2">
               <h2 className="text-[12.5px] font-semibold text-[var(--mp-muted)]">
                 En cours et récents ({filteredTransfers.length})
@@ -1027,6 +1028,7 @@ export function TransfersView({
               </p>
             </div>
           )}
+          </div>
           </div>
         </div>
       </div>

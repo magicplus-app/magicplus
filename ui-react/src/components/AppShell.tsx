@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Badge, Button, Popover, Tooltip } from "@heroui/react";
+import { Button, Popover, Tabs, Tooltip } from "@heroui/react";
 import {
   ArrowLeftRight,
   ClipboardList,
@@ -160,65 +160,66 @@ export function AppShell({
 
           <div className="mx-1 mb-0.5 border-t border-[var(--mp-hairline)]" />
 
-          {/* Navigation principale */}
-          <nav aria-label="Navigation principale" className="flex flex-col gap-0.5">
-            {NAV_ITEMS.map(({ id, label, icon: Icon, animClass }) => {
-              const active = page === id;
-              const badgeCount =
-                id === "chat" ? unreadChat : id === "friends" ? pendingFriends : 0;
+          {/* Navigation principale (HeroUI Tabs pour indicateur coulissant) */}
+          <Tabs
+            orientation="vertical"
+            selectedKey={page}
+            onSelectionChange={(key) => onNavigate(String(key) as PageId)}
+            data-collapsed={collapsed ? "true" : "false"}
+            className="mp-nav-tabs w-full"
+          >
+            <Tabs.ListContainer className="w-full">
+              <Tabs.List aria-label="Navigation principale">
+                {NAV_ITEMS.map(({ id, label, icon: Icon, animClass }) => {
+                  const active = page === id;
+                  const badgeCount =
+                    id === "chat" ? unreadChat : id === "friends" ? pendingFriends : 0;
 
-              const itemBtn = (
-                <button
-                  type="button"
-                  aria-label={label}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => onNavigate(id)}
-                  className={`mp-nav-btn relative flex w-full items-center rounded-[8px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
-                    collapsed ? "h-9 justify-center px-0" : "h-[34px] gap-2.5 px-2.5 text-left"
-                  } ${
-                    active
-                      ? "bg-[var(--mp-rail-active)] font-medium text-[var(--mp-ink)]"
-                      : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
-                  }`}
-                >
-                  <Icon
-                    size={16}
-                    filled={active}
-                    className={`mp-nav-ico ${animClass} shrink-0 ${active ? "text-[var(--mp-ink)]" : "opacity-80"}`}
-                  />
-                  {!collapsed && <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>}
-                  {!collapsed && badgeCount > 0 && (
-                    <span className="rounded-[6px] bg-[var(--mp-badge-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--mp-signal-ink)]">
-                      {badgeCount > 99 ? "99+" : badgeCount}
-                    </span>
-                  )}
-                </button>
-              );
-
-              if (collapsed) {
-                return (
-                  <div key={id} className="relative">
-                    <Tooltip delay={200}>
-                      {itemBtn}
-                      <Tooltip.Content placement="right">{label}</Tooltip.Content>
-                    </Tooltip>
-                    {badgeCount > 0 && (
-                      <Badge
-                        color="accent"
-                        size="sm"
-                        placement="top-right"
-                        className="pointer-events-none"
+                  return (
+                    <Tabs.Tab
+                      key={id}
+                      id={id}
+                      aria-label={label}
+                      className={`mp-nav-btn relative ${
+                        active ? "font-medium text-[var(--mp-ink)]" : "text-[var(--mp-muted)]"
+                      }`}
+                    >
+                      <span
+                        title={collapsed ? label : undefined}
+                        className={`flex items-center justify-center ${
+                          collapsed ? "h-full w-full" : "shrink-0"
+                        }`}
                       >
-                        {badgeCount > 99 ? "99+" : badgeCount}
-                      </Badge>
-                    )}
-                  </div>
-                );
-              }
-
-              return <div key={id}>{itemBtn}</div>;
-            })}
-          </nav>
+                        <Icon
+                          size={16}
+                          filled={active}
+                          className={`mp-nav-ico ${animClass} shrink-0 ${
+                            active ? "text-[var(--mp-ink)]" : "opacity-80"
+                          }`}
+                        />
+                      </span>
+                      {!collapsed && (
+                        <span className="min-w-0 flex-1 truncate text-left text-[13px]">
+                          {label}
+                        </span>
+                      )}
+                      {!collapsed && badgeCount > 0 && (
+                        <span className="rounded-[6px] bg-[var(--mp-badge-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--mp-signal-ink)]">
+                          {badgeCount > 99 ? "99+" : badgeCount}
+                        </span>
+                      )}
+                      {collapsed && badgeCount > 0 && (
+                        <span className="pointer-events-none absolute right-0.5 top-0.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-[var(--mp-badge-bg)] px-1 text-[9px] font-semibold leading-none text-[var(--mp-signal-ink)]">
+                          {badgeCount > 9 ? "9+" : badgeCount}
+                        </span>
+                      )}
+                      <Tabs.Indicator />
+                    </Tabs.Tab>
+                  );
+                })}
+              </Tabs.List>
+            </Tabs.ListContainer>
+          </Tabs>
         </div>
 
         {/* Bas du rail : paramètres et présence */}
@@ -319,7 +320,9 @@ export function AppShell({
 
       {/* Contenu principal directement sur le canvas, sans conteneur ni contour */}
       <main className="ml-2 flex min-w-0 flex-1 flex-col overflow-hidden">
-        {children}
+        <div key={page} className="mp-tab-fade flex min-h-0 flex-1 flex-col overflow-hidden">
+          {children}
+        </div>
       </main>
     </div>
   );

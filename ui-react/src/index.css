@@ -466,6 +466,44 @@
   display: none !important;
 }
 
+.tabs.mp-nav-tabs[data-orientation="vertical"] .tabs__tab {
+  border-radius: 8px !important;
+  justify-content: flex-start !important;
+  gap: 10px;
+}
+
+.tabs.mp-nav-tabs[data-orientation="vertical"] .tabs__indicator {
+  border-radius: 8px !important;
+}
+
+.tabs.mp-nav-tabs[data-orientation="vertical"][data-collapsed="true"] .tabs__tab {
+  height: 36px !important;
+  justify-content: center !important;
+  padding: 0 !important;
+}
+
+/* Fondu rapide au changement d'onglet */
+@keyframes mp-tab-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mp-tab-fade {
+  animation: mp-tab-fade-in 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-tab-fade {
+    animation: none;
+  }
+}
+
 .search-field__group,
 .select__trigger {
   background-color: var(--field-background) !important;

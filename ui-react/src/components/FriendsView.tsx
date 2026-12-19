@@ -305,7 +305,7 @@ export function FriendsView({
 
           {/* Onglet Ajouter */}
           {tab === "add" ? (
-            <div className="max-w-[780px] space-y-5">
+            <div key="add" className="mp-tab-fade max-w-[780px] space-y-5">
               <div>
                 <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-[var(--mp-ink)]">
                   Ajouter un ami
@@ -389,7 +389,7 @@ export function FriendsView({
 
               {/* En ligne */}
               {tab === "online" && (
-                <div>
+                <div key="online" className="mp-tab-fade">
                   <p className="mb-2 text-[12.5px] font-medium text-[var(--mp-muted)]">
                     En ligne · {filteredOnline.length}
                   </p>
@@ -418,7 +418,7 @@ export function FriendsView({
 
               {/* Tous */}
               {tab === "all" && (
-                <div>
+                <div key="all" className="mp-tab-fade">
                   <p className="mb-2 text-[12.5px] font-medium text-[var(--mp-muted)]">
                     Tous les amis · {filteredAll.length}
                   </p>
@@ -445,7 +445,7 @@ export function FriendsView({
 
               {/* En attente */}
               {tab === "pending" && (
-                <div className="space-y-6">
+                <div key="pending" className="mp-tab-fade space-y-6">
                   {pendingTotal === 0 ? (
                     emptyState(
                       "Aucune demande en attente",
