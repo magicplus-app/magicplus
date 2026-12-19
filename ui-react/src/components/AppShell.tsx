@@ -4,14 +4,12 @@ import {
   ArrowLeftRight,
   ClipboardList,
   MessageSquare,
-  Moon,
   Settings,
   Sidebar,
-  Sun,
   Users,
   Wifi,
 } from "./Icons";
-import type { AccountInfo, PageId, PresenceKind, ThemeMode } from "../lib/types";
+import type { AccountInfo, PageId, PresenceKind } from "../lib/types";
 import { AvatarWithStatus } from "./AvatarWithStatus";
 import { MagicPlusLogo } from "./MagicPlusLogo";
 
@@ -52,8 +50,6 @@ export function AppShell({
   account,
   presence,
   onPresenceChange,
-  theme,
-  onThemeToggle,
   children,
 }: {
   page: PageId;
@@ -67,8 +63,6 @@ export function AppShell({
   account: AccountInfo;
   presence: PresenceKind;
   onPresenceChange: (presence: PresenceKind) => void;
-  theme: ThemeMode;
-  onThemeToggle: () => void;
   children: ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -91,12 +85,6 @@ export function AppShell({
       return next;
     });
   };
-
-  const isDark =
-    theme === "dark" ||
-    (theme === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
 
   const initials = (account.displayName || account.username)
     .split(/\s+/)
@@ -174,7 +162,7 @@ export function AppShell({
           <div className="mx-1 mb-0.5 border-t border-[var(--mp-hairline)]" />
 
           {/* Navigation principale */}
-          <nav aria-label="Navigation principale" className="flex flex-col gap-1">
+          <nav aria-label="Navigation principale" className="flex flex-col gap-0.5">
             {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
               const active = page === id;
               const badgeCount =
@@ -186,15 +174,18 @@ export function AppShell({
                   aria-label={label}
                   aria-current={active ? "page" : undefined}
                   onClick={() => onNavigate(id)}
-                  className={`relative flex w-full items-center rounded-[8px] outline-none transition-all focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
-                    collapsed ? "h-10 justify-center px-0" : "h-9 gap-2.5 px-2.5 text-left"
+                  className={`relative flex w-full items-center rounded-[8px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
+                    collapsed ? "h-9 justify-center px-0" : "h-[34px] gap-2.5 px-2.5 text-left"
                   } ${
                     active
-                      ? "border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] font-medium text-[var(--mp-signal)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                      : "border border-transparent text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+                      ? "bg-[var(--mp-rail-active)] font-medium text-[var(--mp-ink)]"
+                      : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
                   }`}
                 >
-                  <Icon size={19} className="shrink-0" />
+                  <Icon
+                    size={16}
+                    className={`shrink-0 ${active ? "text-[var(--mp-ink)]" : "opacity-80"}`}
+                  />
                   {!collapsed && <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>}
                   {!collapsed && badgeCount > 0 && (
                     <span className="rounded-[6px] bg-[var(--mp-signal)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-white">
@@ -230,34 +221,9 @@ export function AppShell({
           </nav>
         </div>
 
-        {/* Bas du rail : thème, paramètres, présence */}
-        <div className="flex flex-col gap-1 pt-2">
+        {/* Bas du rail : paramètres et présence */}
+        <div className="flex flex-col gap-0.5 pt-2">
           <div className="mx-1 mb-1 border-t border-[var(--mp-hairline)]" />
-
-          {collapsed ? (
-            <Tooltip delay={200}>
-              <button
-                type="button"
-                aria-label={isDark ? "Passer au thème clair" : "Passer au thème sombre"}
-                onClick={onThemeToggle}
-                className="flex h-9 w-full items-center justify-center rounded-[8px] text-[var(--mp-muted)] transition-colors hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
-              >
-                {isDark ? <Sun size={18} /> : <Moon size={18} />}
-              </button>
-              <Tooltip.Content placement="right">
-                {isDark ? "Thème clair" : "Thème sombre"}
-              </Tooltip.Content>
-            </Tooltip>
-          ) : (
-            <button
-              type="button"
-              onClick={onThemeToggle}
-              className="flex h-9 w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] text-[var(--mp-muted)] transition-colors hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
-            >
-              {isDark ? <Sun size={18} className="shrink-0" /> : <Moon size={18} className="shrink-0" />}
-              <span className="truncate">{isDark ? "Thème clair" : "Thème sombre"}</span>
-            </button>
-          )}
 
           {collapsed ? (
             <Tooltip delay={200}>
@@ -265,13 +231,13 @@ export function AppShell({
                 type="button"
                 aria-label="Paramètres"
                 onClick={onOpenSettings}
-                className={`flex h-9 w-full items-center justify-center rounded-[8px] transition-colors ${
+                className={`flex h-9 w-full items-center justify-center rounded-[8px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
                   settingsOpen
-                    ? "border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-signal)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                    : "border border-transparent text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+                    ? "bg-[var(--mp-rail-active)] text-[var(--mp-ink)]"
+                    : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
                 }`}
               >
-                <Settings size={18} />
+                <Settings size={16} />
               </button>
               <Tooltip.Content placement="right">Paramètres</Tooltip.Content>
             </Tooltip>
@@ -279,13 +245,13 @@ export function AppShell({
             <button
               type="button"
               onClick={onOpenSettings}
-              className={`flex h-9 w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] transition-colors ${
+              className={`flex h-[34px] w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
                 settingsOpen
-                  ? "border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] font-medium text-[var(--mp-signal)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                  : "border border-transparent text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+                  ? "bg-[var(--mp-rail-active)] font-medium text-[var(--mp-ink)]"
+                  : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
               }`}
             >
-              <Settings size={18} className="shrink-0" />
+              <Settings size={16} className="shrink-0" />
               <span className="truncate">Paramètres</span>
             </button>
           )}

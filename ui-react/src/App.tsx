@@ -143,12 +143,6 @@ export function App() {
     }
   };
 
-  const toggleTheme = () => {
-    const next: ThemeMode = localTheme === "dark" ? "light" : "dark";
-    setLocalTheme(next);
-    void runAction(() => transport.updateSettings({ theme: next }));
-  };
-
   return (
     <AppShell
       page={page}
@@ -162,8 +156,6 @@ export function App() {
       account={snapshot.account}
       presence={snapshot.settings.presence}
       onPresenceChange={(p) => void runAction(() => transport.setPresence(p))}
-      theme={localTheme}
-      onThemeToggle={toggleTheme}
     >
       {page === "chat" && (
         <ChatView
