@@ -12,6 +12,7 @@
 
 pub mod accounts;
 pub mod discord;
+pub mod profile;
 pub mod s3;
 pub mod social;
 
@@ -268,6 +269,7 @@ impl Relay {
         )?;
         db.execute_batch(accounts::SCHEMA)?;
         db.execute_batch(discord::SCHEMA)?;
+        db.execute_batch(profile::SCHEMA)?;
         db.execute_batch(social::SCHEMA)?;
         Ok(Arc::new(Self {
             db: Mutex::new(db),
@@ -455,6 +457,15 @@ pub fn router(relay: Arc<Relay>) -> Router {
         .route("/v1/auth/discord/status", get(discord::status))
         .route("/v1/auth/discord/me", get(discord::me))
         .route("/v1/auth/discord/logout", post(discord::logout))
+        .route("/v1/profile/me", get(profile::get_me).put(profile::update_me))
+        .route(
+            "/v1/profile/me/media/{kind}",
+            post(profile::upload_media)
+                .layer(DefaultBodyLimit::max(profile::MAX_PROFILE_MEDIA_BYTES + 1024))
+                .delete(profile::delete_media),
+        )
+        .route("/v1/profile/media/{id}", get(profile::get_media))
+        .route("/v1/users/{discordId}/profile", get(profile::get_user))
         .route("/v1/network/endpoints", post(social::update_endpoints))
         .route("/v1/network/peers", get(social::network_peers))
         .route("/v1/users/search", get(social::search_users))

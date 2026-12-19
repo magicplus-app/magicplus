@@ -564,6 +564,158 @@ fn open_browser(url: &str) -> Result<()> {
     }
 }
 
+fn absolutize_relay_url(relay_url: &str, raw: &str) -> String {
+    if raw.starts_with("/v1/") {
+        format!("{}{}", relay_url.trim_end_matches('/'), raw)
+    } else {
+        raw.to_string()
+    }
+}
+
+fn resolve_profile_urls(relay_url: &str, mut value: serde_json::Value) -> serde_json::Value {
+    if let Some(obj) = value.as_object_mut() {
+        for key in ["avatarUrl", "discordAvatarUrl", "bannerUrl"] {
+            if let Some(s) = obj.get(key).and_then(|v| v.as_str()).map(str::to_string) {
+                if !s.is_empty() {
+                    obj.insert(key.to_string(), serde_json::Value::String(absolutize_relay_url(relay_url, &s)));
+                }
+            }
+        }
+    }
+    value
+}
+
+fn profile_error(status: u16, body: &[u8]) -> anyhow::Error {
+    if status == 404 {
+        return anyhow!("Le serveur relais n'est pas encore à jour (redéployez-le sur Dokploy pour activer la sauvegarde du profil).");
+    }
+    let value: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    let msg = value["error"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("erreur serveur ({status})"));
+    anyhow!("{msg}")
+}
+
+fn guess_profile_mime(bytes: &[u8]) -> Result<&'static str> {
+    if bytes.len() >= 8 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Ok("image/png")
+    } else if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        Ok("image/jpeg")
+    } else if bytes.len() >= 6 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        Ok("image/gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Ok("image/webp")
+    } else {
+        bail!("format d'image non reconnu (PNG, JPEG, GIF ou WebP)")
+    }
+}
+
+impl Engine {
+    fn sync_local_account_from_profile(&self, value: &serde_json::Value) {
+        let Some(mut keys) = lock(&self.inner.account).clone() else { return };
+        let mut changed = false;
+        if let Some(name) = value["displayName"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            if keys.display_name.as_deref() != Some(name) {
+                keys.display_name = Some(name.to_string());
+                changed = true;
+            }
+        }
+        if let Some(avatar) = value["avatarUrl"].as_str() {
+            let next = (!avatar.trim().is_empty()).then(|| avatar.to_string());
+            if keys.avatar_url != next {
+                keys.avatar_url = next;
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.save_account(&keys);
+        }
+    }
+
+    /// Lit le profil complet depuis le serveur relais.
+    pub fn fetch_server_profile(&self) -> Result<serde_json::Value> {
+        let url = self.relay_url()?;
+        let response = self.inner.relay_call(&url, "GET", "/v1/profile/me", None, 30)?;
+        if response.status != 200 {
+            return Err(profile_error(response.status, &response.body));
+        }
+        let value: serde_json::Value = serde_json::from_slice(&response.body).context("profil serveur illisible")?;
+        let value = resolve_profile_urls(&url, value);
+        self.sync_local_account_from_profile(&value);
+        Ok(value)
+    }
+
+    /// Enregistre les champs du profil sur le serveur relais.
+    pub fn update_server_profile(&self, patch: serde_json::Value) -> Result<serde_json::Value> {
+        let url = self.relay_url()?;
+        let text = patch.to_string();
+        let response = self.inner.relay_call(
+            &url,
+            "PUT",
+            "/v1/profile/me",
+            Some((text.as_bytes(), "application/json")),
+            30,
+        )?;
+        if response.status != 200 {
+            return Err(profile_error(response.status, &response.body));
+        }
+        let value: serde_json::Value = serde_json::from_slice(&response.body).context("profil serveur illisible")?;
+        let value = resolve_profile_urls(&url, value);
+        self.sync_local_account_from_profile(&value);
+        Ok(value)
+    }
+
+    /// Importe une image locale (avatar ou bannière) directement sur le serveur relais.
+    pub fn upload_server_profile_media(&self, kind: &str, path: &std::path::Path) -> Result<serde_json::Value> {
+        if !matches!(kind, "avatar" | "banner") {
+            bail!("type de média invalide");
+        }
+        let bytes = std::fs::read(path).with_context(|| format!("impossible de lire {}", path.display()))?;
+        if bytes.len() > 6 * 1024 * 1024 {
+            bail!("image trop lourde (6 Mo maximum)");
+        }
+        let mime = guess_profile_mime(&bytes)?;
+        let url = self.relay_url()?;
+        let response = self.inner.relay_call(
+            &url,
+            "POST",
+            &format!("/v1/profile/me/media/{kind}"),
+            Some((&bytes, mime)),
+            60,
+        )?;
+        if response.status != 200 {
+            return Err(profile_error(response.status, &response.body));
+        }
+        let value: serde_json::Value = serde_json::from_slice(&response.body).context("profil serveur illisible")?;
+        let value = resolve_profile_urls(&url, value);
+        self.sync_local_account_from_profile(&value);
+        Ok(value)
+    }
+
+    /// Retire l'avatar personnalisé ou la bannière sur le serveur relais.
+    pub fn delete_server_profile_media(&self, kind: &str) -> Result<serde_json::Value> {
+        if !matches!(kind, "avatar" | "banner") {
+            bail!("type de média invalide");
+        }
+        let url = self.relay_url()?;
+        let response = self.inner.relay_call(
+            &url,
+            "DELETE",
+            &format!("/v1/profile/me/media/{kind}"),
+            None,
+            30,
+        )?;
+        if response.status != 200 {
+            return Err(profile_error(response.status, &response.body));
+        }
+        let value: serde_json::Value = serde_json::from_slice(&response.body).context("profil serveur illisible")?;
+        let value = resolve_profile_urls(&url, value);
+        self.sync_local_account_from_profile(&value);
+        Ok(value)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

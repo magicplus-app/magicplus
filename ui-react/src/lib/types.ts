@@ -197,3 +197,45 @@ export interface AppSnapshot {
   social: SocialSnapshot;
   conversations: ConversationSummary[];
 }
+
+export type NameFontId = "sans" | "serif" | "mono" | "display";
+
+export type ProfileMediaKind = "avatar" | "banner";
+
+export interface ServerProfile {
+  discordId: string;
+  username: string;
+  displayName: string;
+  discordAvatarUrl: string;
+  avatarUrl: string;
+  customAvatar: boolean;
+  bannerUrl: string | null;
+  pronouns: string;
+  customStatus: string;
+  bio: string;
+  nameFont: NameFontId;
+  nameColor: string | null;
+  themePrimary: string;
+  themeAccent: string;
+  nameplateId: string | null;
+  avatarDecorationId: string | null;
+  profileEffectId: string | null;
+  profileFrameId: string | null;
+  createdMs: number;
+  updatedMs: number;
+}
+
+export interface ProfileUpdatePatch {
+  displayName?: string;
+  pronouns?: string;
+  customStatus?: string;
+  bio?: string;
+  nameFont?: NameFontId;
+  nameColor?: string;
+  themePrimary?: string;
+  themeAccent?: string;
+  nameplateId?: string;
+  avatarDecorationId?: string;
+  profileEffectId?: string;
+  profileFrameId?: string;
+}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getTransport, type MagicPlusTransport } from "./lib/transport";
-import type { AppSnapshot, ChatMessage, PageId, ThemeMode } from "./lib/types";
+import type { AppSnapshot, ChatMessage, PageId, ServerProfile, ThemeMode } from "./lib/types";
+import { fallbackProfileFromAccount } from "./lib/profileAssets";
 import { AppShell } from "./components/AppShell";
 import { LoginView } from "./components/LoginView";
 import { ChatView } from "./components/ChatView";
@@ -8,6 +9,7 @@ import { FriendsView } from "./components/FriendsView";
 import { TransfersView } from "./components/TransfersView";
 import { ClipboardView } from "./components/ClipboardView";
 import { SettingsModal } from "./components/SettingsView";
+import { ProfileEditorModal } from "./components/ProfileEditorModal";
 import { MagicPlusLogo } from "./components/MagicPlusLogo";
 
 const LOADING_PHRASES = [
@@ -72,6 +74,8 @@ export function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [page, setPage] = useState<PageId>("chat");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [profileEditorOpen, setProfileEditorOpen] = useState(false);
+  const [serverProfile, setServerProfile] = useState<ServerProfile | null>(null);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [localTheme, setLocalTheme] = useState<ThemeMode>(() => getInitialTheme());
@@ -153,6 +157,25 @@ export function App() {
   }, [localTheme]);
 
   useEffect(() => {
+    if (!transport || !snapshot?.account?.isDiscord) {
+      setServerProfile(null);
+      return;
+    }
+    let cancelled = false;
+    void transport
+      .getMyProfile()
+      .then((prof) => {
+        if (!cancelled) setServerProfile(prof);
+      })
+      .catch(() => {
+        // Relais non encore redéployé ou hors ligne : repli silencieux sur account
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [transport, snapshot?.account?.username, snapshot?.account?.isDiscord]);
+
+  useEffect(() => {
     if (!transport || !activeConvId) return;
     let cancelled = false;
     void (async () => {
@@ -232,11 +255,21 @@ export function App() {
       onNavigate={setPage}
       settingsOpen={settingsOpen}
       onOpenSettings={() => setSettingsOpen(true)}
+      onOpenProfileEditor={() => {
+        setProfileEditorOpen(true);
+        if (snapshot.account?.isDiscord) {
+          void transport
+            .getMyProfile()
+            .then((prof) => setServerProfile(prof))
+            .catch(() => {});
+        }
+      }}
       unreadChat={snapshot.chatUnread}
       pendingFriends={snapshot.social.incoming.length}
       directLanCount={snapshot.directLanCount}
       relayConnected={snapshot.relay.connected}
       account={snapshot.account}
+      serverProfile={serverProfile}
       bio={snapshot.settings.bio}
       presence={snapshot.settings.presence}
       onPresenceChange={(p) => void runAction(() => transport.setPresence(p))}
@@ -443,6 +476,48 @@ export function App() {
         }}
         onLogout={async () => {
           await runAction(() => transport.logout());
+        }}
+      />
+
+      <ProfileEditorModal
+        isOpen={profileEditorOpen}
+        onClose={() => setProfileEditorOpen(false)}
+        account={snapshot.account}
+        profile={
+          serverProfile ??
+          fallbackProfileFromAccount(
+            snapshot.account,
+            snapshot.settings.bio,
+            snapshot.settings.pronouns
+          )
+        }
+        initials={(snapshot.account.displayName || snapshot.account.username)
+          .split(/\s+/)
+          .map((p) => p[0] ?? "")
+          .join("")
+          .slice(0, 2)}
+        presence={snapshot.settings.presence}
+        onSave={async (patch) => {
+          const updated = await transport.updateMyProfile(patch);
+          setServerProfile(updated);
+          showToast("Profil enregistré sur le serveur");
+          await reload(transport, activeConvId);
+        }}
+        onUploadMedia={async (kind) => {
+          const updated = await transport.pickAndUploadProfileMedia(kind);
+          if (updated) {
+            setServerProfile(updated);
+            showToast(kind === "avatar" ? "Avatar envoyé sur le serveur" : "Bannière envoyée sur le serveur");
+            await reload(transport, activeConvId);
+          }
+          return updated;
+        }}
+        onDeleteMedia={async (kind) => {
+          const updated = await transport.deleteProfileMedia(kind);
+          setServerProfile(updated);
+          showToast(kind === "avatar" ? "Avatar Discord restauré" : "Bannière retirée");
+          await reload(transport, activeConvId);
+          return updated;
         }}
       />
 

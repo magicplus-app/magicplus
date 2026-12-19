@@ -1,0 +1,553 @@
+//! Profils personnalisés côté serveur pour les comptes Discord MagicPlus.
+//!
+//! Tout est persisté sur le relais (SQLite) et les médias importés (avatar personnalisé,
+//! bannière, et futurs assets) sont stockés sur S3 (Garage) s'il est configuré, sinon sur le
+//! disque local du relais.
+//!
+//! Routes :
+//! - `GET    /v1/profile/me`              : profil complet du compte lié à la session d'appareil
+//! - `PUT    /v1/profile/me`              : mise à jour des champs du profil (validés côté serveur)
+//! - `POST   /v1/profile/me/media/{kind}` : import binaire d'un média (`avatar` | `banner`, <= 6 Mo)
+//! - `DELETE /v1/profile/me/media/{kind}` : retrait d'un média personnalisé
+//! - `GET    /v1/profile/media/{id}`      : lecture publique immuable par identifiant 128 bits
+//! - `GET    /v1/users/{id}/profile`      : profil public d'un autre compte Discord
+
+use crate::{now_ms, random_hex, valid_blob_id, ApiError, ApiResult, Relay};
+use axum::{
+    body::Bytes,
+    extract::{Path, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+pub const MAX_PROFILE_MEDIA_BYTES: usize = 6 * 1024 * 1024;
+pub const MAX_DISPLAY_NAME: usize = 40;
+pub const MAX_PRONOUNS: usize = 40;
+pub const MAX_CUSTOM_STATUS: usize = 80;
+pub const MAX_BIO: usize = 190;
+pub const MAX_ASSET_ID: usize = 64;
+
+pub const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS discord_profiles (
+        discord_id TEXT PRIMARY KEY REFERENCES discord_accounts (discord_id) ON DELETE CASCADE,
+        display_name TEXT NOT NULL DEFAULT '',
+        pronouns TEXT NOT NULL DEFAULT '',
+        custom_status TEXT NOT NULL DEFAULT '',
+        bio TEXT NOT NULL DEFAULT '',
+        name_font TEXT NOT NULL DEFAULT 'sans',
+        name_color TEXT,
+        theme_primary TEXT NOT NULL DEFAULT '#1d1d1d',
+        theme_accent TEXT NOT NULL DEFAULT '#121212',
+        avatar_media_id TEXT,
+        banner_media_id TEXT,
+        nameplate_id TEXT,
+        avatar_decoration_id TEXT,
+        profile_effect_id TEXT,
+        profile_frame_id TEXT,
+        updated_ms INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS profile_media (
+        id TEXT PRIMARY KEY,
+        discord_id TEXT NOT NULL REFERENCES discord_accounts (discord_id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('avatar', 'banner')),
+        content_type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        s3_key TEXT,
+        created_ms INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS profile_media_owner ON profile_media (discord_id, kind);";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerProfileView {
+    pub discord_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub discord_avatar_url: String,
+    pub avatar_url: String,
+    pub custom_avatar: bool,
+    pub banner_url: Option<String>,
+    pub pronouns: String,
+    pub custom_status: String,
+    pub bio: String,
+    pub name_font: String,
+    pub name_color: Option<String>,
+    pub theme_primary: String,
+    pub theme_accent: String,
+    pub nameplate_id: Option<String>,
+    pub avatar_decoration_id: Option<String>,
+    pub profile_effect_id: Option<String>,
+    pub profile_frame_id: Option<String>,
+    pub created_ms: i64,
+    pub updated_ms: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileUpdateRequest {
+    pub display_name: Option<String>,
+    pub pronouns: Option<String>,
+    pub custom_status: Option<String>,
+    pub bio: Option<String>,
+    pub name_font: Option<String>,
+    /// `Some("")` pour effacer la couleur personnalisée.
+    pub name_color: Option<String>,
+    pub theme_primary: Option<String>,
+    pub theme_accent: Option<String>,
+    /// `Some("")` pour retirer l'asset.
+    pub nameplate_id: Option<String>,
+    pub avatar_decoration_id: Option<String>,
+    pub profile_effect_id: Option<String>,
+    pub profile_frame_id: Option<String>,
+}
+
+fn current_discord_user(relay: &Relay, device_id: &str) -> ApiResult<String> {
+    let user: Option<String> = relay
+        .db()
+        .query_row(
+            "SELECT discord_id FROM discord_account_devices WHERE device = ?1",
+            params![device_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    user.ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "connectez-vous d'abord avec Discord"))
+}
+
+fn valid_hex_color(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() == 7
+        && trimmed.starts_with('#')
+        && trimmed[1..].chars().all(|c| c.is_ascii_hexdigit())
+    {
+        Some(trimmed.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn valid_name_font(raw: &str) -> Option<&'static str> {
+    match raw.trim() {
+        "sans" => Some("sans"),
+        "serif" => Some("serif"),
+        "mono" => Some("mono"),
+        "display" => Some("display"),
+        _ => None,
+    }
+}
+
+fn clean_asset_id(raw: &str) -> ApiResult<Option<String>> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if s.len() > MAX_ASSET_ID
+        || !s
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(ApiError::bad("identifiant d'élément de profil invalide"));
+    }
+    Ok(Some(s.to_string()))
+}
+
+fn detect_image_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        Some("image/jpeg")
+    } else if bytes.len() >= 6 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn valid_kind(raw: &str) -> ApiResult<&'static str> {
+    match raw {
+        "avatar" => Ok("avatar"),
+        "banner" => Ok("banner"),
+        _ => Err(ApiError::bad("type de média invalide (avatar ou banner attendu)")),
+    }
+}
+
+fn local_media_path(relay: &Relay, id: &str) -> std::path::PathBuf {
+    relay.blobs.join(format!("profile-{id}"))
+}
+
+fn ensure_profile_row(relay: &Relay, discord_id: &str) -> ApiResult<()> {
+    relay.db().execute(
+        "INSERT OR IGNORE INTO discord_profiles (discord_id, updated_ms) VALUES (?1, ?2)",
+        params![discord_id, now_ms()],
+    )?;
+    Ok(())
+}
+
+fn load_profile(relay: &Relay, discord_id: &str) -> ApiResult<ServerProfileView> {
+    ensure_profile_row(relay, discord_id)?;
+    let row = relay.db().query_row(
+        "SELECT
+             a.discord_id, a.username, a.display_name, a.avatar_url, a.created,
+             p.display_name, p.pronouns, p.custom_status, p.bio,
+             p.name_font, p.name_color, p.theme_primary, p.theme_accent,
+             p.avatar_media_id, p.banner_media_id,
+             p.nameplate_id, p.avatar_decoration_id, p.profile_effect_id, p.profile_frame_id,
+             p.updated_ms
+         FROM discord_accounts a
+         LEFT JOIN discord_profiles p ON p.discord_id = a.discord_id
+         WHERE a.discord_id = ?1",
+        params![discord_id],
+        |r| {
+            let discord_id: String = r.get(0)?;
+            let username: String = r.get(1)?;
+            let acc_display: String = r.get(2)?;
+            let discord_avatar: String = r.get(3)?;
+            let created_ms: i64 = r.get(4)?;
+            let prof_display: Option<String> = r.get(5)?;
+            let pronouns: Option<String> = r.get(6)?;
+            let custom_status: Option<String> = r.get(7)?;
+            let bio: Option<String> = r.get(8)?;
+            let name_font: Option<String> = r.get(9)?;
+            let name_color: Option<String> = r.get(10)?;
+            let theme_primary: Option<String> = r.get(11)?;
+            let theme_accent: Option<String> = r.get(12)?;
+            let avatar_media_id: Option<String> = r.get(13)?;
+            let banner_media_id: Option<String> = r.get(14)?;
+            let nameplate_id: Option<String> = r.get(15)?;
+            let avatar_decoration_id: Option<String> = r.get(16)?;
+            let profile_effect_id: Option<String> = r.get(17)?;
+            let profile_frame_id: Option<String> = r.get(18)?;
+            let updated_ms: Option<i64> = r.get(19)?;
+
+            let display_name = prof_display
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| (!acc_display.trim().is_empty()).then_some(acc_display))
+                .unwrap_or_else(|| username.clone());
+            let custom_avatar = avatar_media_id.as_deref().is_some_and(|s| !s.is_empty());
+            let avatar_url = if let Some(id) = avatar_media_id.as_deref().filter(|s| !s.is_empty()) {
+                format!("/v1/profile/media/{id}")
+            } else {
+                discord_avatar.clone()
+            };
+            let banner_url = banner_media_id
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|id| format!("/v1/profile/media/{id}"));
+
+            Ok(ServerProfileView {
+                discord_id,
+                username,
+                display_name,
+                discord_avatar_url: discord_avatar,
+                avatar_url,
+                custom_avatar,
+                banner_url,
+                pronouns: pronouns.unwrap_or_default(),
+                custom_status: custom_status.unwrap_or_default(),
+                bio: bio.unwrap_or_default(),
+                name_font: name_font.unwrap_or_else(|| "sans".to_string()),
+                name_color: name_color.filter(|s| !s.trim().is_empty()),
+                theme_primary: theme_primary.unwrap_or_else(|| "#1d1d1d".to_string()),
+                theme_accent: theme_accent.unwrap_or_else(|| "#121212".to_string()),
+                nameplate_id: nameplate_id.filter(|s| !s.trim().is_empty()),
+                avatar_decoration_id: avatar_decoration_id.filter(|s| !s.trim().is_empty()),
+                profile_effect_id: profile_effect_id.filter(|s| !s.trim().is_empty()),
+                profile_frame_id: profile_frame_id.filter(|s| !s.trim().is_empty()),
+                created_ms,
+                updated_ms: updated_ms.unwrap_or(created_ms),
+            })
+        },
+    )
+    .optional()?;
+    row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "compte introuvable"))
+}
+
+async fn remove_media_rows(relay: &Relay, discord_id: &str, kind: &str) -> ApiResult<()> {
+    let old_rows: Vec<(String, Option<String>)> = {
+        let db = relay.db();
+        let mut stmt = db.prepare(
+            "SELECT id, s3_key FROM profile_media WHERE discord_id = ?1 AND kind = ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![discord_id, kind], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        db.execute(
+            "DELETE FROM profile_media WHERE discord_id = ?1 AND kind = ?2",
+            params![discord_id, kind],
+        )?;
+        rows
+    };
+    for (id, s3_key) in old_rows {
+        if let (Some(s3), Some(key)) = (&relay.s3, s3_key) {
+            let _ = s3.delete_object(&key).await;
+        }
+        let _ = std::fs::remove_file(local_media_path(relay, &id));
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ routes
+
+pub async fn get_me(
+    State(relay): State<Arc<Relay>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<ServerProfileView>> {
+    let device_id = relay.device(&headers)?;
+    let discord_id = current_discord_user(&relay, &device_id)?;
+    Ok(Json(load_profile(&relay, &discord_id)?))
+}
+
+pub async fn get_user(
+    State(relay): State<Arc<Relay>>,
+    headers: HeaderMap,
+    Path(discord_id): Path<String>,
+) -> ApiResult<Json<ServerProfileView>> {
+    relay.device(&headers)?;
+    Ok(Json(load_profile(&relay, &discord_id)?))
+}
+
+pub async fn update_me(
+    State(relay): State<Arc<Relay>>,
+    headers: HeaderMap,
+    Json(req): Json<ProfileUpdateRequest>,
+) -> ApiResult<Json<ServerProfileView>> {
+    let device_id = relay.device(&headers)?;
+    let discord_id = current_discord_user(&relay, &device_id)?;
+    let mut current = load_profile(&relay, &discord_id)?;
+
+    if let Some(name) = req.display_name {
+        let trimmed = name.trim();
+        if trimmed.chars().count() > MAX_DISPLAY_NAME {
+            return Err(ApiError::bad(format!(
+                "nom d'affichage : {MAX_DISPLAY_NAME} caractères au plus"
+            )));
+        }
+        current.display_name = trimmed.to_string();
+    }
+    if let Some(pronouns) = req.pronouns {
+        let trimmed = pronouns.trim();
+        if trimmed.chars().count() > MAX_PRONOUNS {
+            return Err(ApiError::bad(format!(
+                "pronoms : {MAX_PRONOUNS} caractères au plus"
+            )));
+        }
+        current.pronouns = trimmed.to_string();
+    }
+    if let Some(status) = req.custom_status {
+        let trimmed = status.trim();
+        if trimmed.chars().count() > MAX_CUSTOM_STATUS {
+            return Err(ApiError::bad(format!(
+                "statut personnalisé : {MAX_CUSTOM_STATUS} caractères au plus"
+            )));
+        }
+        current.custom_status = trimmed.to_string();
+    }
+    if let Some(bio) = req.bio {
+        let trimmed = bio.trim();
+        if trimmed.chars().count() > MAX_BIO {
+            return Err(ApiError::bad(format!(
+                "bio : {MAX_BIO} caractères au plus"
+            )));
+        }
+        current.bio = trimmed.to_string();
+    }
+    if let Some(font) = req.name_font {
+        current.name_font = valid_name_font(&font)
+            .ok_or_else(|| ApiError::bad("police de pseudonyme invalide"))?
+            .to_string();
+    }
+    if let Some(color) = req.name_color {
+        current.name_color = if color.trim().is_empty() {
+            None
+        } else {
+            Some(
+                valid_hex_color(&color)
+                    .ok_or_else(|| ApiError::bad("couleur de nom invalide (#RRGGBB attendu)"))?,
+            )
+        };
+    }
+    if let Some(primary) = req.theme_primary {
+        current.theme_primary = valid_hex_color(&primary)
+            .ok_or_else(|| ApiError::bad("couleur principale invalide (#RRGGBB attendu)"))?;
+    }
+    if let Some(accent) = req.theme_accent {
+        current.theme_accent = valid_hex_color(&accent)
+            .ok_or_else(|| ApiError::bad("couleur secondaire invalide (#RRGGBB attendu)"))?;
+    }
+    if let Some(id) = req.nameplate_id {
+        current.nameplate_id = clean_asset_id(&id)?;
+    }
+    if let Some(id) = req.avatar_decoration_id {
+        current.avatar_decoration_id = clean_asset_id(&id)?;
+    }
+    if let Some(id) = req.profile_effect_id {
+        current.profile_effect_id = clean_asset_id(&id)?;
+    }
+    if let Some(id) = req.profile_frame_id {
+        current.profile_frame_id = clean_asset_id(&id)?;
+    }
+
+    let now = now_ms();
+    {
+        let db = relay.db();
+        db.execute(
+            "UPDATE discord_profiles SET
+                 display_name = ?2,
+                 pronouns = ?3,
+                 custom_status = ?4,
+                 bio = ?5,
+                 name_font = ?6,
+                 name_color = ?7,
+                 theme_primary = ?8,
+                 theme_accent = ?9,
+                 nameplate_id = ?10,
+                 avatar_decoration_id = ?11,
+                 profile_effect_id = ?12,
+                 profile_frame_id = ?13,
+                 updated_ms = ?14
+             WHERE discord_id = ?1",
+            params![
+                discord_id,
+                current.display_name,
+                current.pronouns,
+                current.custom_status,
+                current.bio,
+                current.name_font,
+                current.name_color,
+                current.theme_primary,
+                current.theme_accent,
+                current.nameplate_id,
+                current.avatar_decoration_id,
+                current.profile_effect_id,
+                current.profile_frame_id,
+                now,
+            ],
+        )?;
+        if !current.display_name.trim().is_empty() {
+            db.execute(
+                "UPDATE discord_accounts SET display_name = ?2 WHERE discord_id = ?1",
+                params![discord_id, current.display_name],
+            )?;
+        }
+    }
+    Ok(Json(load_profile(&relay, &discord_id)?))
+}
+
+pub async fn upload_media(
+    State(relay): State<Arc<Relay>>,
+    headers: HeaderMap,
+    Path(raw_kind): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<ServerProfileView>> {
+    let device_id = relay.device(&headers)?;
+    let discord_id = current_discord_user(&relay, &device_id)?;
+    let kind = valid_kind(&raw_kind)?;
+    if body.is_empty() {
+        return Err(ApiError::bad("image vide"));
+    }
+    if body.len() > MAX_PROFILE_MEDIA_BYTES {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "image trop lourde (6 Mo au plus)",
+        ));
+    }
+    let content_type = detect_image_type(&body)
+        .ok_or_else(|| ApiError::bad("format d'image non reconnu (PNG, JPEG, GIF ou WebP)"))?;
+    let id = random_hex(16);
+    let now = now_ms();
+    let s3_key = if let Some(s3) = &relay.s3 {
+        let key = format!("profiles/{discord_id}/{kind}-{id}");
+        s3.put_object(&key, body.to_vec(), content_type)
+            .await
+            .map_err(ApiError::internal)?;
+        Some(key)
+    } else {
+        tokio::fs::write(local_media_path(&relay, &id), &body).await?;
+        None
+    };
+
+    ensure_profile_row(&relay, &discord_id)?;
+    remove_media_rows(&relay, &discord_id, kind).await?;
+    {
+        let db = relay.db();
+        db.execute(
+            "INSERT INTO profile_media (id, discord_id, kind, content_type, size, s3_key, created_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, discord_id, kind, content_type, body.len() as i64, s3_key, now],
+        )?;
+        let column = if kind == "avatar" {
+            "avatar_media_id"
+        } else {
+            "banner_media_id"
+        };
+        db.execute(
+            &format!("UPDATE discord_profiles SET {column} = ?2, updated_ms = ?3 WHERE discord_id = ?1"),
+            params![discord_id, id, now],
+        )?;
+    }
+    Ok(Json(load_profile(&relay, &discord_id)?))
+}
+
+pub async fn delete_media(
+    State(relay): State<Arc<Relay>>,
+    headers: HeaderMap,
+    Path(raw_kind): Path<String>,
+) -> ApiResult<Json<ServerProfileView>> {
+    let device_id = relay.device(&headers)?;
+    let discord_id = current_discord_user(&relay, &device_id)?;
+    let kind = valid_kind(&raw_kind)?;
+    ensure_profile_row(&relay, &discord_id)?;
+    remove_media_rows(&relay, &discord_id, kind).await?;
+    let column = if kind == "avatar" {
+        "avatar_media_id"
+    } else {
+        "banner_media_id"
+    };
+    relay.db().execute(
+        &format!("UPDATE discord_profiles SET {column} = NULL, updated_ms = ?2 WHERE discord_id = ?1"),
+        params![discord_id, now_ms()],
+    )?;
+    Ok(Json(load_profile(&relay, &discord_id)?))
+}
+
+pub async fn get_media(
+    State(relay): State<Arc<Relay>>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    if !valid_blob_id(&id) {
+        return Err(ApiError::bad("identifiant de média invalide"));
+    }
+    let row: Option<(String, Option<String>)> = relay
+        .db()
+        .query_row(
+            "SELECT content_type, s3_key FROM profile_media WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (content_type, s3_key) =
+        row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "média introuvable"))?;
+    let bytes = if let (Some(s3), Some(key)) = (&relay.s3, s3_key) {
+        s3.get_object_bytes(&key).await.map_err(ApiError::internal)?
+    } else {
+        tokio::fs::read(local_media_path(&relay, &id)).await?
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type),
+            (
+                header::CACHE_CONTROL,
+                "public, max-age=31536000, immutable".to_string(),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}

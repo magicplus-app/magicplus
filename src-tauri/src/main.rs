@@ -107,6 +107,10 @@ fn main() {
             commands::update_settings,
             commands::save_profile,
             commands::choose_receive_folder,
+            commands::get_my_profile,
+            commands::update_my_profile,
+            commands::pick_and_upload_profile_media,
+            commands::delete_profile_media,
         ])
         .build(tauri::generate_context!())
         .expect("construction de MagicPlus Desktop");

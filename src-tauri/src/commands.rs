@@ -1087,3 +1087,61 @@ pub async fn choose_receive_folder(engine: State<'_, Engine>) -> Result<Option<S
     .await
     .map_err(|e| e.to_string())?
 }
+
+#[tauri::command]
+pub async fn get_my_profile(engine: State<'_, Engine>) -> Result<serde_json::Value, String> {
+    let eng = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || eng.fetch_server_profile().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn update_my_profile(
+    engine: State<'_, Engine>,
+    patch: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let eng = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || eng.update_server_profile(patch).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn pick_and_upload_profile_media(
+    engine: State<'_, Engine>,
+    kind: String,
+) -> Result<Option<serde_json::Value>, String> {
+    let eng = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let title = if kind == "avatar" {
+            "Choisir un avatar"
+        } else {
+            "Choisir une bannière"
+        };
+        let Some(file): Option<PathBuf> = rfd::FileDialog::new()
+            .set_title(title)
+            .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
+            .pick_file()
+        else {
+            return Ok(None);
+        };
+        let value = eng
+            .upload_server_profile_media(&kind, &file)
+            .map_err(|e| e.to_string())?;
+        Ok(Some(value))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn delete_profile_media(
+    engine: State<'_, Engine>,
+    kind: String,
+) -> Result<serde_json::Value, String> {
+    let eng = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || eng.delete_server_profile_media(&kind).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}

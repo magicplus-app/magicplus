@@ -1,4 +1,13 @@
-import type { AppSettings, AppSnapshot, ChatMessage, PresenceKind, SocialUser } from "./types";
+import type {
+  AppSettings,
+  AppSnapshot,
+  ChatMessage,
+  PresenceKind,
+  ProfileMediaKind,
+  ProfileUpdatePatch,
+  ServerProfile,
+  SocialUser,
+} from "./types";
 
 const DEFAULT_RELAY = "https://magicplus-service.iptron.xyz";
 
@@ -71,6 +80,10 @@ export interface MagicPlusTransport {
   setPresence(presence: PresenceKind): Promise<void>;
   updateSettings(patch: Partial<AppSettings>): Promise<void>;
   saveProfile(data: { deviceName?: string; pseudo?: string; bio?: string; pronouns?: string }): Promise<void>;
+  getMyProfile(): Promise<ServerProfile>;
+  updateMyProfile(patch: ProfileUpdatePatch): Promise<ServerProfile>;
+  pickAndUploadProfileMedia(kind: ProfileMediaKind): Promise<ServerProfile | null>;
+  deleteProfileMedia(kind: ProfileMediaKind): Promise<ServerProfile>;
   chooseReceiveFolder(): Promise<string | null>;
 }
 
@@ -152,6 +165,11 @@ async function createTauriTransport(): Promise<MagicPlusTransport> {
     setPresence: (presence) => invoke("set_presence", { presence }),
     updateSettings: (patch) => invoke("update_settings", { patch }),
     saveProfile: (data) => invoke("save_profile", { data }),
+    getMyProfile: () => invoke<ServerProfile>("get_my_profile"),
+    updateMyProfile: (patch) => invoke<ServerProfile>("update_my_profile", { patch }),
+    pickAndUploadProfileMedia: (kind) =>
+      invoke<ServerProfile | null>("pick_and_upload_profile_media", { kind }),
+    deleteProfileMedia: (kind) => invoke<ServerProfile>("delete_profile_media", { kind }),
     chooseReceiveFolder: () => invoke<string | null>("choose_receive_folder"),
   };
 }
@@ -300,6 +318,18 @@ function createWebTransport(): MagicPlusTransport {
     },
     async saveProfile() {
       notify();
+    },
+    async getMyProfile() {
+      throw new Error("Profil serveur indisponible hors connexion.");
+    },
+    async updateMyProfile() {
+      throw new Error("Profil serveur indisponible hors connexion.");
+    },
+    async pickAndUploadProfileMedia() {
+      throw new Error("Import de média serveur indisponible hors connexion.");
+    },
+    async deleteProfileMedia() {
+      throw new Error("Suppression de média serveur indisponible hors connexion.");
     },
     chooseReceiveFolder: async () => null,
   };

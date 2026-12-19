@@ -13,9 +13,11 @@ import {
   Sidebar,
   Users,
 } from "./Icons";
-import type { AccountInfo, PageId, PresenceKind } from "../lib/types";
+import type { AccountInfo, PageId, PresenceKind, ServerProfile } from "../lib/types";
+import { fallbackProfileFromAccount } from "../lib/profileAssets";
 import { AvatarWithStatus } from "./AvatarWithStatus";
 import { MagicPlusLogo } from "./MagicPlusLogo";
+import { ProfileCard, StatusGlyph } from "./ProfileCard";
 
 const NAV_ITEMS: Array<{
   id: PageId;
@@ -48,39 +50,6 @@ const PRESENCE_OPTIONS: Array<{
   },
 ];
 
-function StatusGlyph({ status, size = 12 }: { status: PresenceKind; size?: number }) {
-  if (status === "online") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
-        <circle cx="6" cy="6" r="5.5" fill="var(--mp-lan)" />
-      </svg>
-    );
-  }
-  if (status === "idle") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
-        <path
-          fill="var(--mp-warning)"
-          d="M6.4 0.6A5.4 5.4 0 1 0 11.4 7.7A4.1 4.1 0 0 1 6.4 0.6Z"
-        />
-      </svg>
-    );
-  }
-  if (status === "dnd") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
-        <circle cx="6" cy="6" r="5.5" fill="var(--mp-danger)" />
-        <rect x="2.75" y="5" width="6.5" height="2" rx="1" fill="var(--overlay)" />
-      </svg>
-    );
-  }
-  return (
-    <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
-      <circle cx="6" cy="6" r="4.25" fill="none" stroke="var(--mp-muted)" strokeWidth="2.1" />
-    </svg>
-  );
-}
-
 const COLLAPSE_KEY = "mp-sidebar-collapsed";
 
 export function AppShell({
@@ -88,11 +57,13 @@ export function AppShell({
   onNavigate,
   settingsOpen,
   onOpenSettings,
+  onOpenProfileEditor,
   unreadChat,
   pendingFriends,
   directLanCount,
   relayConnected,
   account,
+  serverProfile,
   bio,
   presence,
   onPresenceChange,
@@ -104,11 +75,13 @@ export function AppShell({
   onNavigate: (page: PageId) => void;
   settingsOpen: boolean;
   onOpenSettings: () => void;
+  onOpenProfileEditor: () => void;
   unreadChat: number;
   pendingFriends: number;
   directLanCount: number;
   relayConnected: boolean;
   account: AccountInfo;
+  serverProfile: ServerProfile | null;
   bio?: string;
   presence: PresenceKind;
   onPresenceChange: (presence: PresenceKind) => void;
@@ -116,6 +89,7 @@ export function AppShell({
   onLogout?: () => void;
   children: ReactNode;
 }) {
+  const [profileOpen, setProfileOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -319,7 +293,13 @@ export function AppShell({
 
         {/* Encadré profil indépendant avec popover simplifié façon Discord */}
         <div className="rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-1.5 shadow-[var(--mp-dock-shadow)]">
-          <Popover onOpenChange={(open) => { if (!open) setStatusOpen(false); }}>
+          <Popover
+            isOpen={profileOpen}
+            onOpenChange={(open) => {
+              setProfileOpen(open);
+              if (!open) setStatusOpen(false);
+            }}
+          >
             <Button
               variant="ghost"
               className={`h-auto w-full rounded-[8px] transition-colors hover:bg-[var(--mp-rail-hover)] ${
@@ -328,9 +308,9 @@ export function AppShell({
               aria-label="Profil et statut"
             >
               <AvatarWithStatus
-                name={account.displayName || account.username}
+                name={serverProfile?.displayName || account.displayName || account.username}
                 initials={initials}
-                src={account.avatarUrl}
+                src={serverProfile?.avatarUrl || account.avatarUrl}
                 size="sm"
                 showStatus
                 presence={presence}
@@ -339,7 +319,7 @@ export function AppShell({
               {!collapsed && (
                 <div className="min-w-0 flex-1 text-left">
                   <p className="truncate text-[12.5px] font-semibold leading-tight text-[var(--mp-ink)]">
-                    {account.displayName || account.username}
+                    {serverProfile?.displayName || account.displayName || account.username}
                   </p>
                   <p className="truncate text-[11px] leading-tight text-[var(--mp-muted)]">
                     @{account.username}
@@ -350,60 +330,24 @@ export function AppShell({
             <Popover.Content
               placement="top start"
               offset={10}
-              className="mp-profile-popover w-[276px] overflow-visible rounded-[12px] border border-[var(--border-tertiary)] bg-[var(--overlay)] p-0 shadow-[var(--overlay-shadow)]"
+              className="mp-profile-popover w-[284px] overflow-visible rounded-[12px] border border-[var(--border-tertiary)] bg-[var(--overlay)] p-0 shadow-[var(--overlay-shadow)]"
             >
               <Popover.Dialog className="mp-profile-dialog p-0 outline-none">
-                {/* Bandeau sobre bord à bord */}
-                <div className="h-[60px] w-full rounded-t-[11px] bg-gradient-to-br from-[var(--surface-tertiary)] to-[var(--surface-secondary)]" />
-
-                <div className="px-3.5 pb-3.5">
-                  {/* Avatar superposé bien rond */}
-                  <div className="-mt-8 mb-2.5 flex items-end justify-between gap-2">
-                    <div
-                      className="rounded-full bg-[var(--overlay)]"
-                      style={{ boxShadow: "0 0 0 4px var(--overlay)" }}
-                    >
-                      <AvatarWithStatus
-                        name={account.displayName || account.username}
-                        initials={initials}
-                        src={account.avatarUrl}
-                        size="lg"
-                        showStatus
-                        presence={presence}
-                        ringColor="var(--overlay)"
-                      />
-                    </div>
-                    {account.isDiscord && (
-                      <span className="mb-0.5 rounded-[6px] border border-[var(--border-secondary)] bg-[var(--surface-secondary)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--mp-muted)]">
-                        Discord
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Identité */}
-                  <p className="truncate text-[16px] font-semibold leading-tight text-[var(--mp-ink)]">
-                    {account.displayName || account.username}
-                  </p>
-                  <p className="mt-0.5 truncate text-[12.5px] text-[var(--mp-muted)]">
-                    @{account.username}
-                    {account.devices.length > 0 && (
-                      <span>
-                        {" · "}
-                        {account.devices.length} appareil{account.devices.length > 1 ? "s" : ""}
-                      </span>
-                    )}
-                  </p>
-                  {bio && bio.trim() && (
-                    <p className="mt-2 line-clamp-2 text-[12px] leading-relaxed text-[var(--mp-muted)]">
-                      {bio}
-                    </p>
-                  )}
-
+                <ProfileCard
+                  account={account}
+                  profile={serverProfile ?? fallbackProfileFromAccount(account, bio ?? "")}
+                  initials={initials}
+                  presence={presence}
+                >
                   {/* Bouton modifier le profil */}
                   <Button
                     size="sm"
                     variant="outline"
-                    onPress={onOpenSettings}
+                    onPress={() => {
+                      setStatusOpen(false);
+                      setProfileOpen(false);
+                      onOpenProfileEditor();
+                    }}
                     className="mt-3 w-full justify-center"
                   >
                     <Pencil size={13.5} />
@@ -483,6 +427,7 @@ export function AppShell({
                         type="button"
                         onClick={() => {
                           setStatusOpen(false);
+                          setProfileOpen(false);
                           onCopyHandle();
                         }}
                         className="flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors hover:bg-[var(--mp-rail-hover)]"
@@ -497,6 +442,7 @@ export function AppShell({
                         type="button"
                         onClick={() => {
                           setStatusOpen(false);
+                          setProfileOpen(false);
                           onLogout();
                         }}
                         className="mt-0.5 flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2 py-2 text-left text-[13px] text-[var(--mp-danger-ink)] transition-colors hover:bg-[var(--mp-danger-soft)]"
@@ -506,7 +452,7 @@ export function AppShell({
                       </button>
                     )}
                   </div>
-                </div>
+                </ProfileCard>
               </Popover.Dialog>
             </Popover.Content>
           </Popover>
