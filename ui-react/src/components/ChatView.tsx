@@ -193,8 +193,9 @@ export function ChatView({
 
   return (
     <div className="flex h-full w-full overflow-hidden">
-      {/* Colonne des conversations */}
-      <section className="flex w-[268px] shrink-0 flex-col border-r border-[var(--mp-hairline)] bg-transparent">
+      {/* Colonne des conversations (masquée lorsqu'il n'y a aucune discussion) */}
+      {conversations.length > 0 && (
+        <section className="flex w-[268px] shrink-0 flex-col border-r border-[var(--mp-hairline)] bg-transparent">
         <div className="flex items-center justify-between px-3.5 pb-2 pt-4">
           <h1 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
             Discussions
@@ -272,14 +273,17 @@ export function ChatView({
           )}
         </div>
       </section>
+      )}
 
       {/* Zone des messages */}
       <section className="flex min-w-0 flex-1 flex-col bg-[var(--mp-canvas)]">
         {!active ? (
           <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
-            <Mascot pose="idea" size={104} className="mb-3" />
+            <Mascot pose={conversations.length === 0 ? "wave" : "idea"} size={104} className="mb-3" />
             <h2 className="text-[16px] font-semibold text-[var(--mp-ink)]">
-              Choisissez une discussion
+              {conversations.length === 0
+                ? "Aucune discussion pour le moment"
+                : "Choisissez une discussion"}
             </h2>
             <p className="mt-1 max-w-sm text-[13.5px] text-[var(--mp-muted)]">
               Ouvrez un message privé avec un ami ou créez un groupe chiffré de bout en bout.
