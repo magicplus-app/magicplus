@@ -299,6 +299,34 @@ fn rgb(value: u32) -> slint::Color {
     slint::Color::from_rgb_u8((value >> 16) as u8, (value >> 8) as u8, value as u8)
 }
 
+/// Détecte si le système utilise le thème sombre (utile quand `Palette.color-scheme` vaut `unknown`
+/// sous Slint 1.19 / Windows, afin d'éviter un décalage entre `Theme.dark` et les widgets natifs).
+fn system_prefers_dark() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        if let Ok(out) = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "/v",
+                "AppsUseLightTheme",
+            ])
+            .creation_flags(0x0800_0000)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if text.contains("0x0") {
+                return true;
+            }
+            if text.contains("0x1") {
+                return false;
+            }
+        }
+    }
+    false
+}
+
 /// Applique un thème (couleurs Windows ou palette personnalisée) et coche sa pastille.
 fn apply_theme(ui: &AppWindow, def: &crate::themes::ThemeDef) {
     let theme = ui.global::<Theme>();
@@ -324,7 +352,7 @@ fn apply_theme(ui: &AppWindow, def: &crate::themes::ThemeDef) {
             theme.set_custom(false);
             match def.platform_dark {
                 Some(dark) => ui.invoke_apply_theme(dark),
-                None => ui.invoke_follow_system_theme(),
+                None => ui.invoke_apply_theme(system_prefers_dark()),
             }
         }
     }
@@ -854,6 +882,14 @@ pub fn run(engine: Engine) -> Result<(), Box<dyn std::error::Error>> {
 
     // ---- compte MagicPlus
     refresh_account(&ui, &engine);
+    {
+        let engine = engine.clone();
+        let weak = ui.as_weak();
+        ui.on_account_discord_login(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            account_action(&ui, &engine, move |engine| engine.login_with_discord().map(|_| None));
+        });
+    }
     {
         let engine = engine.clone();
         let weak = ui.as_weak();

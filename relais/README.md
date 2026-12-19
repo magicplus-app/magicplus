@@ -1,68 +1,58 @@
 # Relais MagicPlus
 
-Boîte aux lettres sur Internet pour les appareils MagicPlus qui ne se voient pas sur le réseau
-local : messages, médias et comptes, **chiffrés de bout en bout par les appareils**. Le relais ne
-voit jamais le contenu des messages et des fichiers, ni les mots de passe ; il voit seulement qui
-écrit à qui, quand, et la taille des paquets.
+Serveur de référence sur Internet pour les appareils MagicPlus : messages, médias et comptes,
+**chiffrés de bout en bout par les appareils**. Le relais ne voit jamais le contenu des messages
+et des fichiers, ni les mots de passe.
 
-Il est joint par **Cloudflare Tunnel** : aucune connexion entrante n'est ouverte sur la machine
-qui l'héberge (le tunnel est une connexion sortante).
+- Adresse publique : `https://magicplus-service.iptron.xyz` (tunnel `server01`).
+- Le relais écoute en local / sur le réseau Docker sur le port `8787`.
+- **Rétention** : par défaut, les messages et médias chiffrés sont conservés **sans limite de durée**
+  jusqu'à suppression manuelle (`MAGICPLUS_RELAIS_MESSAGE_DAYS=0`, `MAGICPLUS_RELAIS_BLOB_DAYS=0`).
+- **Stockage S3 (Garage)** : dès que `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID` et
+  `S3_SECRET_ACCESS_KEY` sont définis, les paquets de messages et les médias (en upload multipart
+  par parties de 8 Mo) sont stockés chiffrés dans S3/Garage ; SQLite ne conserve que les métadonnées,
+  les clés publiques et la clé du relais.
+- **Accélération LAN** : l'application cliente passe par le serveur par défaut ; si deux appareils
+  sont détectés sur le même réseau local, elle utilise le LAN comme accélérateur facultatif tout en
+  archivant sur le serveur.
 
-- Adresse publique : `https://magicplus-gateway01.iptron.xyz` (tunnel `magicplus-gateway01`).
-- Le relais écoute en local sur le port 8787 ; le tunnel y envoie le trafic.
+## Routes principales
 
-## Héberger avec Docker (serveur maison ou VM)
+- `GET /v1/info` : version, clé publique, mode de stockage (`s3` ou `local`), rétention (`indefinite`).
+- `POST /v1/auth/challenge`, `POST /v1/auth/session` : authentification par clé X25519.
+- `POST /v1/messages`, `GET /v1/messages?after=0&wait=25`, `POST /v1/messages/ack` : envoi, relevé
+  (long-poll) et archivage (`acked = 1` en rétention indéterminée).
+- `GET /v1/messages/history?after=0&limit=100` : historique chiffré de l'appareil.
+- `DELETE /v1/messages/{id}`, `POST /v1/messages/delete` : suppression manuelle définitive.
+- `POST /v1/blobs`, `PUT /v1/blobs/{id}/parts/{n}`, `POST /v1/blobs/{id}/complete`,
+  `GET /v1/blobs/{id}`, `DELETE /v1/blobs/{id}` : médias chiffrés (S3 multipart ou disque local) et
+  suppression manuelle par l'auteur.
+- `/v1/accounts/...` : comptes, coffres chiffrés et listes d'appareils signées.
 
-Il faut Docker et Docker Compose (Linux x86 ou ARM, Windows ou Mac avec Docker Desktop).
+## Héberger avec Docker Compose (relais + Garage S3 + Cloudflare Tunnel)
 
 ```sh
-git clone https://github.com/magicplus-app/magicplus
 cd magicplus/relais
-cp .env.example .env      # puis y coller le jeton du tunnel : TUNNEL_TOKEN=…
+cp .env.example .env      # renseigner TUNNEL_TOKEN et les identifiants S3 Garage
 docker compose up -d --build
 ```
 
-- Le relais est compilé sur la machine (premier lancement : quelques minutes).
-- `cloudflared` relie le tunnel ; il partage le réseau du relais, qui n'a aucun port publié.
-- Vérifier : `curl https://magicplus-gateway01.iptron.xyz/v1/info`.
-- Journaux : `docker compose logs -f`. Arrêt : `docker compose down` (les données restent).
-- Mise à jour : `git pull` puis `docker compose up -d --build`.
+Vérifier : `curl https://magicplus-service.iptron.xyz/v1/info`.
 
-**Jeton du tunnel** : Cloudflare Zero Trust → Réseaux → Tunnels → `magicplus-gateway01` →
-Configurer → commande d'installation (la longue valeur après `--token`). C'est un secret : il
-ne va que dans `.env`, jamais dans le dépôt.
+## Variables d'environnement
 
-**Un seul hébergement à la fois** : deux relais sur le même tunnel auraient chacun leurs propres
-données (les messages déposés sur l'un ne seraient pas sur l'autre).
-
-## Héberger sans Docker (Linux, systemd)
-
-Sur une VM Ubuntu/Debian, dans le dossier `relais/` :
-
-```sh
-sh deploy/install.sh                       # installe Rust si besoin, compile, service systemd
-sudo cloudflared service install <jeton>   # relie le tunnel (paquet cloudflared de Cloudflare)
-```
-
-Le service `magicplus-relais` tourne dans un bac à sable (`deploy/magicplus-relais.service`)
-sous l'utilisateur `magicplus`, avec ses données dans `/srv/magicplus/data`.
-
-## Données et sauvegarde
-
-Dans le volume Docker `magicplus-relais-data` (ou `/srv/magicplus/data`) :
-
-| Fichier | Contenu |
-| --- | --- |
-| `relais.db` | appareils (clés publiques), comptes (empreintes, coffres chiffrés, listes d'appareils signées), messages en attente (chiffrés), index des médias |
-| `blobs/` | médias déposés (chiffrés) |
-| `cle-relais` | clé X25519 du relais (sessions des appareils) — à garder secrète |
-
-Sauvegarder ce dossier suffit (relais arrêté, ou copie de `relais.db` avec `sqlite3 .backup`).
-Sans la clé du relais, les appareils rouvrent simplement une session ; sans la base, les comptes
-sont perdus (les coffres n'y sont que chiffrés, mais il faut les avoir).
-
-## Limites
-
-Messages : 4 Mo par paquet, gardés jusqu'au relevé (30 jours au plus), 256 Mo en attente par
-appareil. Médias : 2 Go par fichier, 5 Go par appareil, gardés 90 jours. Comptes : 10 essais de
-mot de passe ratés par quart d'heure, 32 appareils par compte.
+| Variable | Défaut | Rôle |
+| --- | --- | --- |
+| `MAGICPLUS_RELAIS_DATA` | `/srv/magicplus/data` | Dossier de `relais.db` et `cle-relais` |
+| `MAGICPLUS_RELAIS_BIND` | `127.0.0.1:8787` | Adresse d'écoute |
+| `MAGICPLUS_RELAIS_MESSAGE_DAYS` | `0` | Rétention des messages (`0` = indéterminée) |
+| `MAGICPLUS_RELAIS_BLOB_DAYS` | `0` | Rétention des médias (`0` = indéterminée) |
+| `MAGICPLUS_RELAIS_MAX_STORAGE_BYTES` | `0` | Quota médias par appareil (`0` = illimité) |
+| `MAGICPLUS_RELAIS_MAX_PENDING_BYTES` | `0` | Quota file d'attente (`0` = illimité) |
+| `MAGICPLUS_RELAIS_MAX_PENDING_MESSAGES` | `0` | Nb max messages en attente (`0` = illimité) |
+| `S3_ENDPOINT` | *(vide)* | Endpoint S3 (ex. `http://magicplus-garage:3900`) |
+| `S3_REGION` | `garage` | Région SigV4 |
+| `S3_BUCKET` | *(vide)* | Bucket S3 (ex. `magicplus-blobs`) |
+| `S3_ACCESS_KEY_ID` | *(vide)* | Clé d'accès S3 |
+| `S3_SECRET_ACCESS_KEY` | *(vide)* | Clé secrète S3 |
+| `S3_FORCE_PATH_STYLE` | `true` | Style de chemin (recommandé pour Garage / MinIO) |

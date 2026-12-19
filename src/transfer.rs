@@ -492,6 +492,18 @@ impl Inner {
                 self.relay_attachment(&job.path, &job.file_name, &job.peer_id, link)
                     .map_err(|error| JobError::Pause(format!("par Internet : {error}")))
             }
+            (Some(link), false) => {
+                // Accélération LAN : livraison immédiate en local, puis sauvegarde chiffrée sur
+                // le serveur (S3/Garage) en arrière-plan pour rétention jusqu'à suppression manuelle.
+                let link = link.clone();
+                let direct_res = self.attempt(&mut job);
+                if direct_res.is_ok() && self.relay_url().is_some() {
+                    if let Err(error) = self.relay_attachment(&job.path, &job.file_name, &job.peer_id, &link) {
+                        eprintln!("[transfert] sauvegarde S3/serveur de « {} » échouée : {error}", job.file_name);
+                    }
+                }
+                direct_res
+            }
             _ => self.attempt(&mut job),
         };
         lock(&self.active_sends).remove(&id);

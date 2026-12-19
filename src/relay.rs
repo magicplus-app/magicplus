@@ -1,6 +1,7 @@
-//! Relais : boîte aux lettres sur Internet (programme `relais/`) pour les appareils qui ne se
-//! voient ni sur le réseau local ni en Bluetooth. Le réseau local reste prioritaire ; le relais
-//! prend le relais quand un membre n'est pas joignable directement.
+//! Relais : serveur de référence sur Internet (`relais/`) pour MagicPlus.
+//! Par défaut tout passe par le serveur (messages et médias chiffrés de bout en bout, stockés
+//! sur S3/Garage jusqu'à suppression manuelle) ; le réseau local et le Bluetooth servent
+//! d'accélérateurs facultatifs lorsque les appareils se détectent sur le même réseau.
 //!
 //! Les trames sont exactement celles des connexions directes (en-tête JSON + contenu), scellées
 //! pour l'appareil destinataire avec `crypto_box` (notre clé secrète X25519, sa clé publique) :
@@ -348,6 +349,41 @@ impl Inner {
             }),
             _ => None,
         })
+    }
+
+    /// Supprime manuellement un fichier chiffré stocké sur le serveur (S3 / disque).
+    pub(crate) fn relay_delete_blob(&self, blob_id: &str) -> Result<()> {
+        let url = self.relay_url().ok_or_else(|| anyhow!("pas de relais"))?;
+        let response = self.relay_call(&url, "DELETE", &format!("/v1/blobs/{blob_id}"), None, 30)?;
+        if response.status != 200 && response.status != 404 {
+            bail!("relais : {}", json_error(&response));
+        }
+        Ok(())
+    }
+
+    /// Supprime manuellement des messages archivés sur le serveur.
+    pub(crate) fn relay_delete_messages(&self, ids: &[i64]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let url = self.relay_url().ok_or_else(|| anyhow!("pas de relais"))?;
+        let request = serde_json::json!({ "ids": ids });
+        let response = self.relay_call(&url, "POST", "/v1/messages/delete", Some((request.to_string().as_bytes(), "application/json")), 30)?;
+        if response.status != 200 {
+            bail!("relais : {}", json_error(&response));
+        }
+        Ok(())
+    }
+
+    /// Récupère l'historique chiffré conservé sur le serveur depuis `after`.
+    pub(crate) fn relay_fetch_history(&self, after: i64, limit: usize) -> Result<Vec<serde_json::Value>> {
+        let url = self.relay_url().ok_or_else(|| anyhow!("pas de relais"))?;
+        let response = self.relay_call(&url, "GET", &format!("/v1/messages/history?after={after}&limit={limit}"), None, 30)?;
+        if response.status != 200 {
+            bail!("relais : {}", json_error(&response));
+        }
+        let body: serde_json::Value = serde_json::from_slice(&response.body).context("historique illisible")?;
+        Ok(body["messages"].as_array().cloned().unwrap_or_default())
     }
 
     /// Un relevé : traite les paquets, dépose les accusés, puis confirme au relais.

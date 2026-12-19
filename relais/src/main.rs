@@ -1,7 +1,11 @@
-//! Relais MagicPlus. Écoute en local seulement (Cloudflare Tunnel le relie à Internet).
+//! Relais MagicPlus. Écoute en local seulement (Cloudflare Tunnel / Traefik le relie à Internet).
 //!
-//! - `MAGICPLUS_RELAIS_DATA` : dossier des données (défaut `/srv/magicplus/data`).
+//! Variables d'environnement :
+//! - `MAGICPLUS_RELAIS_DATA` : dossier des données SQLite et clé (défaut `/srv/magicplus/data`).
 //! - `MAGICPLUS_RELAIS_BIND` : adresse d'écoute (défaut `127.0.0.1:8787`).
+//! - `MAGICPLUS_RELAIS_MESSAGE_DAYS` / `MAGICPLUS_RELAIS_BLOB_DAYS` : rétention en jours (`0` = indéterminée).
+//! - `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`,
+//!   `S3_FORCE_PATH_STYLE` : stockage objet chiffré compatible S3 (Garage, MinIO, R2).
 
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
@@ -12,15 +16,22 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let dir = PathBuf::from(std::env::var("MAGICPLUS_RELAIS_DATA").unwrap_or_else(|_| "/srv/magicplus/data".into()));
     let bind: SocketAddr = std::env::var("MAGICPLUS_RELAIS_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into()).parse()?;
-    let relay = magicplus_relais::Relay::open(&dir)?;
-    tracing::info!("relais MagicPlus {} sur {bind}, données dans {}", magicplus_relais::VERSION, dir.display());
+    let config = magicplus_relais::RelayConfig::from_env();
+    let relay = magicplus_relais::Relay::open_with_config(&dir, config)?;
+    tracing::info!(
+        "relais MagicPlus {} sur {bind}, métadonnées dans {}, stockage={}{}",
+        magicplus_relais::VERSION,
+        dir.display(),
+        relay.storage_kind(),
+        relay.s3_bucket().map(|b| format!(" (bucket={b})")).unwrap_or_default()
+    );
 
     let cleaner = relay.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(3600));
         loop {
             tick.tick().await;
-            if let Err(error) = cleaner.cleanup() {
+            if let Err(error) = cleaner.cleanup().await {
                 tracing::warn!("ménage : {error}");
             }
         }

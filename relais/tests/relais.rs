@@ -117,4 +117,53 @@ async fn blobs_are_uploaded_in_parts_and_readable_by_readers_only() {
     // Seul l'auteur écrit.
     let (status, _) = call(&app, "PUT", &format!("/v1/blobs/{id}/parts/2"), Some(&b.token), Body::from(vec![1]), false).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    // Seul l'auteur peut supprimer manuellement le fichier.
+    let (status, _) = call(&app, "DELETE", &format!("/v1/blobs/{id}"), Some(&b.token), Body::empty(), false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(&app, "DELETE", &format!("/v1/blobs/{id}"), Some(&a.token), Body::empty(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, "GET", &format!("/v1/blobs/{id}"), Some(&b.token), Body::empty(), false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn messages_stay_in_history_until_manually_deleted() {
+    let (app, _dir) = relay();
+    let (_, info) = call_json(&app, "GET", "/v1/info", None, Value::Null).await;
+    assert_eq!(info["messageDays"], 0);
+    assert_eq!(info["blobDays"], 0);
+    assert_eq!(info["retention"], "indefinite");
+
+    let a = device(&app, "appareil-a").await;
+    let b = device(&app, "appareil-b").await;
+    let c = device(&app, "appareil-c").await;
+
+    let payload = B64.encode(b"archive chiffree");
+    let (status, sent) =
+        call_json(&app, "POST", "/v1/messages", Some(&a.token), json!({ "messages": [{ "to": b.id, "payload": payload }] })).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = sent["ids"][0].as_i64().unwrap();
+
+    // L'accusé sort le message de la boîte d'arrivée mais le conserve dans l'historique.
+    let (status, ack) = call_json(&app, "POST", "/v1/messages/ack", Some(&b.token), json!({ "upTo": id })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ack["archived"], 1);
+    let (_, inbox) = call_json(&app, "GET", "/v1/messages?after=0", Some(&b.token), Value::Null).await;
+    assert!(inbox["messages"].as_array().unwrap().is_empty());
+
+    let (_, hist_b) = call_json(&app, "GET", "/v1/messages/history?after=0", Some(&b.token), Value::Null).await;
+    assert_eq!(hist_b["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(hist_b["messages"][0]["acked"], true);
+    let (_, hist_a) = call_json(&app, "GET", "/v1/messages/history?after=0", Some(&a.token), Value::Null).await;
+    assert_eq!(hist_a["messages"].as_array().unwrap().len(), 1);
+    let (_, hist_c) = call_json(&app, "GET", "/v1/messages/history?after=0", Some(&c.token), Value::Null).await;
+    assert!(hist_c["messages"].as_array().unwrap().is_empty());
+
+    // Suppression manuelle : refusée à un tiers, acceptée pour le destinataire.
+    let (status, _) = call(&app, "DELETE", &format!("/v1/messages/{id}"), Some(&c.token), Body::empty(), false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&app, "DELETE", &format!("/v1/messages/{id}"), Some(&b.token), Body::empty(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, hist_b) = call_json(&app, "GET", "/v1/messages/history?after=0", Some(&b.token), Value::Null).await;
+    assert!(hist_b["messages"].as_array().unwrap().is_empty());
 }

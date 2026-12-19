@@ -136,6 +136,12 @@ pub(crate) struct AccountKeys {
     pub history_key: String,
     #[serde(default)]
     pub devices_version: u64,
+    #[serde(default)]
+    pub discord_id: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
 }
 
 impl AccountKeys {
@@ -146,6 +152,9 @@ impl AccountKeys {
             sign_secret: B64.encode(random::<32>()),
             history_key: B64.encode(random::<32>()),
             devices_version: 0,
+            discord_id: None,
+            display_name: None,
+            avatar_url: None,
         }
     }
 
@@ -283,8 +292,9 @@ impl Engine {
     /// Compte de cet appareil (s'il en a un).
     pub fn account(&self) -> Option<AccountView> {
         let keys = lock(&self.inner.account).clone()?;
+        let username = keys.display_name.unwrap_or(keys.username);
         let devices = lock(&self.inner.account_devices).iter().map(|d| if d.name.is_empty() { d.id.clone() } else { d.name.clone() }).collect();
-        Some(AccountView { username: keys.username, devices })
+        Some(AccountView { username, devices })
     }
 
     /// Crée un compte avec cet appareil. Renvoie la clé de secours, à noter.
@@ -425,11 +435,68 @@ impl Engine {
         Ok(recovery)
     }
 
+    /// Connexion / création de compte via OAuth2 Discord (ouvre le navigateur et attend la
+    /// confirmation du serveur).
+    pub fn login_with_discord(&self) -> Result<()> {
+        let started = self.account_call("POST", "/v1/auth/discord/start", Some(serde_json::json!({})))?;
+        let auth_url = started["url"].as_str().ok_or_else(|| anyhow!("URL Discord absente"))?.to_string();
+        let state = started["state"].as_str().ok_or_else(|| anyhow!("état OAuth absent"))?.to_string();
+        open_browser(&auth_url)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        loop {
+            if std::time::Instant::now() >= deadline {
+                bail!("délai dépassé : relancez la connexion avec Discord");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let resp = self.account_call("GET", &format!("/v1/auth/discord/status?state={state}"), None)?;
+            match resp["status"].as_str() {
+                Some("pending") => continue,
+                Some("error") => {
+                    bail!("{}", resp["error"].as_str().unwrap_or("connexion Discord refusée"));
+                }
+                Some("ready") => {
+                    let info = &resp["account"];
+                    let discord_id = info["discordId"].as_str().ok_or_else(|| anyhow!("identifiant Discord absent"))?.to_string();
+                    let raw_user = info["username"].as_str().unwrap_or("discord");
+                    let display_name = info["displayName"].as_str().unwrap_or(raw_user).to_string();
+                    let avatar_url = info["avatarUrl"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+                    let devices: Vec<AccountDevice> = info["devices"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str())
+                                .map(|id| AccountDevice { id: id.to_string(), public_key: String::new(), name: id.to_string() })
+                                .collect()
+                        })
+                        .unwrap_or_else(|| vec![self.this_device()]);
+                    let mut keys = AccountKeys::generate(&normalize_username(raw_user));
+                    keys.discord_id = Some(discord_id);
+                    keys.display_name = Some(display_name.clone());
+                    keys.avatar_url = avatar_url;
+                    *lock(&self.inner.account_devices) = devices;
+                    self.save_account(&keys)?;
+                    self.set_status(format!("Connecté avec Discord ({display_name})"));
+                    return Ok(());
+                }
+                other => bail!("réponse OAuth inattendue ({other:?})"),
+            }
+        }
+    }
+
     /// Déconnecte cet appareil du compte : il est retiré de la liste signée, et ses clés du
     /// compte sont oubliées. Refusé pour le dernier appareil (le compte ne s'ouvrirait plus
     /// qu'avec le mot de passe ou la clé de secours : c'est voulu, mais on prévient).
     pub fn logout_account(&self, even_if_last: bool) -> Result<()> {
         let keys = lock(&self.inner.account).clone().ok_or_else(|| anyhow!("pas de compte sur cet appareil"))?;
+        if keys.discord_id.is_some() {
+            let _ = self.account_call("POST", "/v1/auth/discord/logout", Some(serde_json::json!({})));
+            self.inner.store.remove(ACCOUNT_FILE);
+            *lock(&self.inner.account) = None;
+            lock(&self.inner.account_devices).clear();
+            self.inner.touch();
+            self.set_status(format!("Appareil déconnecté du compte Discord « {} »", keys.display_name.as_deref().unwrap_or(&keys.username)));
+            return Ok(());
+        }
         let found = self.account_call("GET", &format!("/v1/accounts/{}", keys.username), None)?;
         let signed: SignedDevices = serde_json::from_value(found["devices"].clone())?;
         let mut list = verify_devices(&signed, found["signKey"].as_str().unwrap_or(""), &keys.username)?;
@@ -448,6 +515,29 @@ impl Engine {
         self.inner.touch();
         self.set_status(format!("Appareil déconnecté du compte « {} »", keys.username));
         Ok(())
+    }
+}
+
+fn open_browser(url: &str) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .context("ouverture du navigateur")?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(url).spawn().context("ouverture du navigateur")?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn().context("ouverture du navigateur")?;
+        return Ok(());
     }
 }
 

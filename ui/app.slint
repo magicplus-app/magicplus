@@ -590,6 +590,7 @@ export component AppWindow inherits Window {
     in-out property <int> account-mode;
     callback account-create();
     callback account-login();
+    callback account-discord-login();
     callback account-recover();
     callback account-change-password();
     callback account-new-recovery();
@@ -684,6 +685,7 @@ export component AppWindow inherits Window {
     }
 
     VerticalLayout {
+        visible: root.account-logged && root.account-recovery == "";
         HorizontalLayout {
             // ------------------------------------------------ navigation
             Rectangle {
@@ -2520,5 +2522,167 @@ export component AppWindow inherits Window {
     if ChatData.dialog != 0: ChatDialog {
         width: parent.width;
         height: parent.height;
+    }
+
+    // ------------------------------------------------ portail de connexion / création de compte
+    if !root.account-logged || root.account-recovery != "": Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.mica;
+        TouchArea { }
+
+        Card {
+            width: min(460px, parent.width - 40px);
+            height: self.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.card;
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 10px;
+                    background: Theme.accent;
+                    Image {
+                        source: @image-url("icons/shield.svg");
+                        colorize: Theme.dark ? #000000 : #ffffff;
+                        width: 24px;
+                        height: 24px;
+                        x: 8px;
+                        y: 8px;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: "MagicPlus";
+                        color: Theme.text;
+                        font-size: 20px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: root.account-recovery != "" ? "Sauvegardez votre clé de secours" : root.account-mode == 1 ? "Récupérer votre compte" : "Connexion requise pour accéder à l'application";
+                        color: Theme.subtle;
+                        font-size: 12px;
+                    }
+                }
+            }
+
+            if root.account-relay != "": Text {
+                text: root.account-relay;
+                color: Theme.subtle;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            // Clé de secours affichée après création ou récupération.
+            if root.account-recovery != "": VerticalLayout {
+                spacing: 10px;
+                Rectangle {
+                    border-radius: 8px;
+                    background: Theme.warning.with-alpha(0.14);
+                    border-width: 1px;
+                    border-color: Theme.warning;
+                    preferred-height: gate-recovery-col.preferred-height;
+                    gate-recovery-col := VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        Text {
+                            text: "Notez cette clé de secours et gardez-la en lieu sûr. Elle ne sera plus affichée.";
+                            color: Theme.text;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.account-recovery;
+                            color: Theme.text;
+                            font-size: 18px;
+                            font-family: "Consolas";
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "Sans elle ni votre mot de passe, votre compte et son historique chiffré sont perdus : personne (pas même le serveur) ne peut les ouvrir.";
+                            color: Theme.subtle;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button {
+                        text: "Copier";
+                        clicked => {
+                            root.account-copy-recovery();
+                        }
+                    }
+                    Button {
+                        text: "Je l'ai notée, continuer";
+                        primary: true;
+                        clicked => {
+                            root.account-recovery = "";
+                        }
+                    }
+                }
+            }
+
+            if root.account-recovery == "" && !root.account-available: Text {
+                text: "Le serveur sur Internet n'est pas configuré : impossible de vous connecter pour l'instant.";
+                color: Theme.danger;
+                wrap: word-wrap;
+            }
+
+            // Connexion via OAuth2 Discord.
+            if root.account-recovery == "" && root.account-available: VerticalLayout {
+                spacing: 12px;
+                Text {
+                    text: "Connectez-vous avec votre compte Discord pour accéder à MagicPlus. Vos messages et médias restent chiffrés de bout en bout sur vos appareils.";
+                    color: Theme.subtle;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 44px;
+                    border-radius: 8px;
+                    background: root.account-busy ? #5865F288 : discord-ta.has-hover ? #4752C4 : #5865F2;
+                    Text {
+                        text: root.account-busy ? "En attente de validation sur Discord…" : "Se connecter avec Discord";
+                        color: #ffffff;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    discord-ta := TouchArea {
+                        enabled: !root.account-busy;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.account-discord-login();
+                        }
+                    }
+                }
+                if root.account-busy: Text {
+                    text: "Votre navigateur s'est ouvert : validez l'autorisation Discord pour continuer.";
+                    color: Theme.subtle;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.account-error != "": Text {
+                text: root.account-error;
+                color: Theme.danger;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
     }
 }

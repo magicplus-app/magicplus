@@ -34,7 +34,7 @@ pub(crate) const STATUS_SHOWN: Duration = Duration::from_secs(7);
 
 /// Un appareil qui n'a rien annoncé depuis ce délai est « hors ligne ».
 /// Relais de MagicPlus utilisé par défaut (`MAGICPLUS_RELAIS_URL` le remplace, vide : aucun).
-pub const DEFAULT_RELAY_URL: Option<&str> = Some("https://magicplus-gateway01.iptron.xyz");
+pub const DEFAULT_RELAY_URL: Option<&str> = Some("https://magicplus-service.iptron.xyz");
 pub(crate) const ONLINE_WINDOW: Duration = Duration::from_secs(8);
 /// Un appareil non associé silencieux depuis ce délai disparaît de la liste.
 const FORGET_AFTER: Duration = Duration::from_secs(60);
