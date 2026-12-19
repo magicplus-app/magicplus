@@ -7,12 +7,12 @@ import {
   ArrowLeftRight,
   ClipboardList,
   Settings,
-  ShieldCheck,
   Sun,
   Moon,
 } from "lucide-react";
 import type { AccountInfo, PageId, PresenceKind, ThemeMode } from "../lib/types";
 import { AvatarWithStatus } from "./AvatarWithStatus";
+import { MagicPlusLogo } from "./MagicPlusLogo";
 
 const NAV_ITEMS: Array<{
   id: PageId;
@@ -85,12 +85,12 @@ export function AppShell({
           <Tooltip delay={250}>
             <Button
               isIconOnly
-              variant="primary"
+              variant="ghost"
               onPress={() => onNavigate("network")}
-              className="mb-2 h-9 w-9 rounded-xl bg-[var(--mp-signal)] text-white"
+              className="mb-2 h-9 w-9 rounded-[10px] bg-[var(--mp-ink)] text-[var(--mp-canvas)] hover:opacity-90"
               aria-label="MagicPlus"
             >
-              <ShieldCheck className="h-[18px] w-[18px]" strokeWidth={2.2} />
+              <MagicPlusLogo size={19} />
             </Button>
             <Tooltip.Content placement="right">
               <p>

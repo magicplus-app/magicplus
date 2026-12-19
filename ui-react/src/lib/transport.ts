@@ -53,6 +53,13 @@ export interface MagicPlusTransport {
 
   // Transferts et presse-papiers
   pickAndSendFiles(peerIds?: string[]): Promise<void>;
+  sendPaths(paths: string[], peerIds?: string[]): Promise<number>;
+  sendFileToConversation(conversationId: string, path: string, text?: string): Promise<void>;
+  sendClipboardFile(fileName: string, dataBase64: string, peerIds?: string[]): Promise<string>;
+  getFilePreviewUrl(path: string): string;
+  readTextPreview(path: string): Promise<string>;
+  revealPath(path: string): Promise<void>;
+  onFileDrop(handler: (paths: string[] | null, phase: "enter" | "drop" | "leave") => void): Promise<() => void>;
   cancelTransfer(id: string): Promise<void>;
   openPath(path: string): Promise<void>;
   removeReceived(id: string): Promise<void>;
@@ -68,8 +75,9 @@ export interface MagicPlusTransport {
 }
 
 async function createTauriTransport(): Promise<MagicPlusTransport> {
-  const { invoke } = await import("@tauri-apps/api/core");
+  const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
+  const { getCurrentWebview } = await import("@tauri-apps/api/webview");
 
   return {
     runtime: "desktop",
@@ -113,6 +121,28 @@ async function createTauriTransport(): Promise<MagicPlusTransport> {
     markRead: (conversationId) => invoke("mark_read", { conversationId }),
     attachAndSend: (conversationId, text) => invoke("attach_and_send", { conversationId, text }),
     pickAndSendFiles: (peerIds) => invoke("pick_and_send_files", { peerIds: peerIds ?? null }),
+    sendPaths: (paths, peerIds) => invoke<number>("send_paths", { paths, peerIds: peerIds ?? null }),
+    sendFileToConversation: (conversationId, path, text) =>
+      invoke("send_file_to_conversation", { conversationId, path, text: text ?? null }),
+    sendClipboardFile: (fileName, dataBase64, peerIds) =>
+      invoke<string>("send_clipboard_file", { fileName, dataBase64, peerIds: peerIds ?? null }),
+    getFilePreviewUrl: (path) => convertFileSrc(path),
+    readTextPreview: (path) => invoke<string>("read_text_preview", { path }),
+    revealPath: (path) => invoke("reveal_path", { path }),
+    async onFileDrop(handler) {
+      const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
+        if (event.payload.type === "enter" || event.payload.type === "over") {
+          handler(event.payload.type === "enter" ? event.payload.paths : null, "enter");
+        } else if (event.payload.type === "drop") {
+          handler(event.payload.paths, "drop");
+        } else {
+          handler(null, "leave");
+        }
+      });
+      return () => {
+        unlisten();
+      };
+    },
     cancelTransfer: (id) => invoke("cancel_transfer", { id }),
     openPath: (path) => invoke("open_path", { path }),
     removeReceived: (id) => invoke("remove_received", { id }),
@@ -247,6 +277,13 @@ function createWebTransport(): MagicPlusTransport {
     markRead: async () => {},
     attachAndSend: notOnWeb,
     pickAndSendFiles: notOnWeb,
+    sendPaths: notOnWeb,
+    sendFileToConversation: notOnWeb,
+    sendClipboardFile: notOnWeb,
+    getFilePreviewUrl: (path) => path,
+    readTextPreview: notOnWeb,
+    revealPath: notOnWeb,
+    onFileDrop: async () => () => {},
     cancelTransfer: notOnWeb,
     openPath: notOnWeb,
     removeReceived: notOnWeb,

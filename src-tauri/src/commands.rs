@@ -104,8 +104,13 @@ pub struct ReceivedDto {
     id: String,
     file_name: String,
     size: String,
+    size_bytes: u64,
     from: String,
     path: String,
+    category: &'static str,
+    extension: String,
+    exists: bool,
+    modified_ms: u64,
 }
 
 #[derive(Serialize)]
@@ -253,6 +258,57 @@ fn format_time(ms: u64) -> String {
     DateTime::from_timestamp(secs, 0)
         .map(|dt| dt.with_timezone(&Local).format("%H:%M").to_string())
         .unwrap_or_default()
+}
+
+fn file_extension_and_category(name: &str) -> (String, &'static str) {
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let cat = match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "ico" => "image",
+        "mp4" | "webm" | "mov" | "mkv" | "m4v" | "ogv" | "avi" => "video",
+        "mp3" | "wav" | "ogg" | "flac" | "m4a" | "aac" | "opus" => "audio",
+        "pdf" => "pdf",
+        "txt" | "md" | "json" | "csv" | "log" | "rs" | "ts" | "tsx" | "js" | "jsx" | "html"
+        | "css" | "toml" | "yaml" | "yml" | "xml" | "ini" | "sql" | "sh" | "ps1" | "py" => "text",
+        "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2" => "archive",
+        _ => "file",
+    };
+    (ext.to_ascii_uppercase(), cat)
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.len() % 4 != 0 {
+        return Err("données base64 invalides".into());
+    }
+    fn val(b: u8) -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("caractère base64 invalide".into()),
+        }
+    }
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks_exact(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            out.push(((b & 0x0F) << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                out.push(((c & 0x03) << 6) | d);
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn presence_str(p: Presence) -> &'static str {
@@ -459,12 +515,27 @@ pub fn get_snapshot(engine: State<'_, Engine>) -> SnapshotDto {
         received: snap
             .received
             .into_iter()
-            .map(|r| ReceivedDto {
-                id: r.id,
-                file_name: r.file_name,
-                size: format_size(r.size),
-                from: r.from,
-                path: r.path.to_string_lossy().to_string(),
+            .map(|r| {
+                let (extension, category) = file_extension_and_category(&r.file_name);
+                let meta = std::fs::metadata(&r.path).ok();
+                let exists = meta.as_ref().map(|m| m.is_file()).unwrap_or(false);
+                let modified_ms = meta
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                ReceivedDto {
+                    id: r.id,
+                    file_name: r.file_name,
+                    size: format_size(r.size),
+                    size_bytes: r.size,
+                    from: r.from,
+                    path: r.path.to_string_lossy().to_string(),
+                    category,
+                    extension,
+                    exists,
+                    modified_ms,
+                }
             })
             .collect(),
         clipboard: snap.clipboard.map(|c| ClipboardDto { text: c.text, from: c.from }),
@@ -774,6 +845,118 @@ pub async fn pick_and_send_files(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn send_paths(
+    engine: State<'_, Engine>,
+    paths: Vec<String>,
+    peer_ids: Option<Vec<String>>,
+) -> Result<usize, String> {
+    let valid: Vec<PathBuf> = paths
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .collect();
+    if valid.is_empty() {
+        return Err("Aucun fichier valide à envoyer.".into());
+    }
+    let count = valid.len();
+    engine.send_files_to(valid, peer_ids.as_deref());
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn send_file_to_conversation(
+    engine: State<'_, Engine>,
+    conversation_id: String,
+    path: String,
+    text: Option<String>,
+) -> Result<(), String> {
+    let file = PathBuf::from(&path);
+    if !file.is_file() {
+        return Err("Fichier introuvable sur le disque.".into());
+    }
+    engine
+        .send_chat(&conversation_id, text.as_deref().unwrap_or(""), None, &[file])
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn send_clipboard_file(
+    engine: State<'_, Engine>,
+    file_name: String,
+    data_base64: String,
+    peer_ids: Option<Vec<String>>,
+) -> Result<String, String> {
+    let bytes = decode_base64(&data_base64)?;
+    if bytes.is_empty() {
+        return Err("Fichier collé vide.".into());
+    }
+    if bytes.len() > 64 * 1024 * 1024 {
+        return Err("Image ou fichier collé trop volumineux (max 64 Mo).".into());
+    }
+    let safe_name: String = file_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe_name = if safe_name.is_empty() { "capture.png".to_string() } else { safe_name };
+    let dir = std::env::temp_dir().join("magicplus-paste");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f");
+    let dest = dir.join(format!("{ts}-{safe_name}"));
+    std::fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
+    engine.send_files_to(vec![dest], peer_ids.as_deref());
+    Ok(safe_name)
+}
+
+#[tauri::command]
+pub fn reveal_path(path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{path}"))
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", &path])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let parent = std::path::Path::new(&path)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or(path);
+        std::process::Command::new("xdg-open")
+            .arg(&parent)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub fn read_text_preview(path: String) -> Result<String, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+    let mut buf = Vec::with_capacity(65536);
+    file.take(65536).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
 #[tauri::command]

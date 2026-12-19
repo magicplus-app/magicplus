@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Input, Label, Separator, Switch, TextField } from "@heroui/react";
+import { Button, Chip, Disclosure, Input, Label, Separator, Switch, TextField } from "@heroui/react";
 import { LogOut, FolderOpen } from "lucide-react";
 import type { AppSettings, AppSnapshot, ThemeMode } from "../lib/types";
 import { AvatarWithStatus } from "./AvatarWithStatus";
@@ -9,17 +9,23 @@ export function SettingsView({
   onSaveProfile,
   onUpdateSettings,
   onChooseFolder,
+  onAddManual,
+  onRemoveManual,
   onLogout,
 }: {
   snapshot: AppSnapshot;
   onSaveProfile: (data: { deviceName?: string; pseudo?: string; bio?: string }) => Promise<void>;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onChooseFolder: () => Promise<void>;
+  onAddManual: (addr: string) => void;
+  onRemoveManual: (addr: string) => void;
   onLogout: () => Promise<void>;
 }) {
   const [deviceName, setDeviceName] = useState(snapshot.settings.deviceName);
   const [pseudo, setPseudo] = useState(snapshot.settings.pseudo);
   const [saved, setSaved] = useState(false);
+  const [manualInput, setManualInput] = useState("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const account = snapshot.account;
   const initials = (account?.displayName || account?.username || "?")
@@ -186,6 +192,79 @@ export function SettingsView({
                 Choisir
               </Button>
             </div>
+          </section>
+
+          <Separator />
+
+          {/* Réseau avancé (déplacé depuis Réseau et appareils) */}
+          <section className="space-y-3">
+            <h2 className="text-[14px] font-semibold text-[var(--mp-ink)]">Réseau avancé</h2>
+            <Disclosure isExpanded={advancedOpen} onExpandedChange={setAdvancedOpen}>
+              <Disclosure.Heading>
+                <Button slot="trigger" size="sm" variant="outline">
+                  Options réseau avancées
+                  <Disclosure.Indicator />
+                </Button>
+              </Disclosure.Heading>
+              <Disclosure.Content>
+                <Disclosure.Body className="mt-3 space-y-4 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-4">
+                  <p className="text-[12.5px] text-[var(--mp-muted)]">
+                    MagicPlus échange déjà les adresses locales automatiquement avec vos amis.
+                    Utilisez ce champ uniquement sur un réseau très restreint.
+                  </p>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!manualInput.trim()) return;
+                      onAddManual(manualInput.trim());
+                      setManualInput("");
+                    }}
+                    className="flex items-center gap-2"
+                  >
+                    <Input
+                      value={manualInput}
+                      onChange={(e) => setManualInput(e.target.value)}
+                      placeholder="ex. 192.168.1.20"
+                      className="max-w-xs"
+                    />
+                    <Button type="submit" size="sm" variant="outline">
+                      Ajouter
+                    </Button>
+                  </form>
+                  {snapshot.manualAddresses.length > 0 && (
+                    <div className="divide-y divide-[var(--mp-hairline)] pt-1">
+                      {snapshot.manualAddresses.map((m) => (
+                        <div key={m.address} className="flex items-center justify-between py-2">
+                          <div>
+                            <p className="text-[13px] font-medium text-[var(--mp-ink)]">
+                              {m.address}
+                            </p>
+                            <p className="text-[12px] text-[var(--mp-muted)]">{m.status}</p>
+                          </div>
+                          <Button size="sm" variant="ghost" onPress={() => onRemoveManual(m.address)}>
+                            Retirer
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {snapshot.localAddresses.length > 0 && (
+                    <div className="border-t border-[var(--mp-hairline)] pt-3">
+                      <p className="mb-1.5 text-[12px] font-medium text-[var(--mp-muted)]">
+                        Adresses locales de cet appareil
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {snapshot.localAddresses.map((ip) => (
+                          <Chip key={ip} size="sm" variant="soft" color="default">
+                            {ip}
+                          </Chip>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </Disclosure.Body>
+              </Disclosure.Content>
+            </Disclosure>
           </section>
 
           <Separator />

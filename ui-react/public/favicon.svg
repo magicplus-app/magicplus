@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <style>
+    rect { fill: #111113; }
+    path { fill: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      rect { fill: #f4f4f5; }
+      path { fill: #111113; }
+    }
+  </style>
+  <rect width="100" height="100" rx="22" />
+  <g transform="translate(21 21) scale(0.58)">
+    <path d="M0 0H60V30H30V70L0 100Z" />
+    <path d="M100 100H40V70H70V30L100 0Z" />
+  </g>
+</svg>

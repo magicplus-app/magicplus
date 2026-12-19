@@ -77,12 +77,19 @@ export interface TransferItem {
   sending: boolean;
 }
 
+export type FileCategory = "image" | "video" | "audio" | "pdf" | "text" | "archive" | "file";
+
 export interface ReceivedFile {
   id: string;
   fileName: string;
   size: string;
+  sizeBytes?: number;
   from: string;
   path: string;
+  category?: FileCategory;
+  extension?: string;
+  exists?: boolean;
+  modifiedMs?: number;
 }
 
 export interface ClipboardState {

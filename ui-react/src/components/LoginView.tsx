@@ -1,6 +1,7 @@
 import { Button, Chip } from "@heroui/react";
-import { ShieldCheck, Wifi, Lock, RefreshCw } from "lucide-react";
+import { Wifi, Lock, RefreshCw } from "lucide-react";
 import type { RelayStatus } from "../lib/types";
+import { MagicPlusMark } from "./MagicPlusLogo";
 
 export function LoginView({
   relay,
@@ -22,9 +23,7 @@ export function LoginView({
       <div className="w-full max-w-[400px] rounded-2xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-8">
         {/* Identité */}
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--mp-signal)] text-white">
-            <ShieldCheck className="h-5 w-5" strokeWidth={2} />
-          </div>
+          <MagicPlusMark size={40} animated={busy} />
           <div>
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--mp-ink)]">
               MagicPlus

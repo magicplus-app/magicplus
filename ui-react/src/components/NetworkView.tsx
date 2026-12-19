@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Button, Chip, Disclosure, Input } from "@heroui/react";
+import { Button, Chip } from "@heroui/react";
 import { Laptop, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Wifi } from "lucide-react";
 import type { AppSnapshot } from "../lib/types";
 
@@ -11,8 +10,6 @@ export function NetworkView({
   onTrust,
   onForget,
   onChatPeer,
-  onAddManual,
-  onRemoveManual,
 }: {
   snapshot: AppSnapshot;
   busy: boolean;
@@ -21,12 +18,7 @@ export function NetworkView({
   onTrust: (id: string) => void;
   onForget: (id: string) => void;
   onChatPeer: (id: string) => void;
-  onAddManual: (addr: string) => void;
-  onRemoveManual: (addr: string) => void;
 }) {
-  const [manualInput, setManualInput] = useState("");
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <header className="flex items-center justify-between gap-4 border-b border-[var(--mp-hairline)] px-7 py-5">
@@ -213,58 +205,6 @@ export function NetworkView({
               </div>
             )}
           </div>
-
-          {/* Options avancées repliées par défaut */}
-          <Disclosure isExpanded={advancedOpen} onExpandedChange={setAdvancedOpen}>
-            <Disclosure.Heading>
-              <Button slot="trigger" size="sm" variant="ghost" className="text-[var(--mp-muted)]">
-                Options réseau avancées
-                <Disclosure.Indicator />
-              </Button>
-            </Disclosure.Heading>
-            <Disclosure.Content>
-              <Disclosure.Body className="mt-2 space-y-3 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-4">
-                <p className="text-[12.5px] text-[var(--mp-muted)]">
-                  MagicPlus échange déjà les adresses locales automatiquement avec vos amis.
-                  Utilisez ce champ uniquement sur un réseau très restreint.
-                </p>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!manualInput.trim()) return;
-                    onAddManual(manualInput.trim());
-                    setManualInput("");
-                  }}
-                  className="flex items-center gap-2"
-                >
-                  <Input
-                    value={manualInput}
-                    onChange={(e) => setManualInput(e.target.value)}
-                    placeholder="ex. 192.168.1.20"
-                    className="max-w-xs"
-                  />
-                  <Button type="submit" size="sm" variant="outline">
-                    Ajouter
-                  </Button>
-                </form>
-                {snapshot.manualAddresses.length > 0 && (
-                  <div className="divide-y divide-[var(--mp-hairline)] pt-1">
-                    {snapshot.manualAddresses.map((m) => (
-                      <div key={m.address} className="flex items-center justify-between py-2">
-                        <div>
-                          <p className="text-[13px] font-medium text-[var(--mp-ink)]">{m.address}</p>
-                          <p className="text-[12px] text-[var(--mp-muted)]">{m.status}</p>
-                        </div>
-                        <Button size="sm" variant="ghost" onPress={() => onRemoveManual(m.address)}>
-                          Retirer
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Disclosure.Body>
-            </Disclosure.Content>
-          </Disclosure>
         </div>
       </div>
     </div>

@@ -14,6 +14,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::Manager;
 
@@ -71,6 +72,7 @@ extern "system" {
         result: *mut usize,
     ) -> Lresult;
     fn MapWindowPoints(from: Hwnd, to: Hwnd, pts: *mut Point, count: u32) -> i32;
+    fn ScreenToClient(hwnd: Hwnd, pt: *mut Point) -> Bool;
     fn IsWindow(hwnd: Hwnd) -> Bool;
 }
 
@@ -87,6 +89,7 @@ extern "system" {
 }
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 fn class_name(hwnd: Hwnd) -> String {
     let mut buf = [0_u16; 128];
@@ -187,6 +190,30 @@ unsafe extern "system" fn subclass_proc(
                         return 1;
                     }
                 } else {
+                    if is_screen_mouse {
+                        let raw_delta = ((wp >> 16) & 0xFFFF) as u16 as i16 as f64;
+                        let px = (raw_delta / 120.0) * 100.0;
+                        let sx = (lp as usize & 0xFFFF) as u16 as i16 as i32;
+                        let sy = ((lp as usize >> 16) & 0xFFFF) as u16 as i16 as i32;
+                        let mut pt = Point { x: sx, y: sy };
+                        ScreenToClient(hwnd, &mut pt);
+                        let (dx, dy) = if msg == WM_MOUSEHWHEEL {
+                            (px, 0.0)
+                        } else {
+                            (0.0, -px)
+                        };
+                        if let Some(window) = APP_HANDLE.get().and_then(|h| h.get_webview_window("main")) {
+                            let script = format!(
+                                "(()=>{{const d=window.devicePixelRatio||1;let el=document.elementFromPoint({x}/d,{y}/d);while(el){{const s=getComputedStyle(el);const sy={dy}!==0&&(s.overflowY==='auto'||s.overflowY==='scroll'||s.overflowY==='overlay')&&el.scrollHeight>el.clientHeight;const sx={dx}!==0&&(s.overflowX==='auto'||s.overflowX==='scroll'||s.overflowX==='overlay')&&el.scrollWidth>el.clientWidth;if(sy||sx){{el.scrollBy({dx},{dy});return;}}el=el.parentElement;}}window.scrollBy({dx},{dy});}})();",
+                                x = pt.x,
+                                y = pt.y,
+                                dx = dx,
+                                dy = dy
+                            );
+                            let _ = window.eval(&script);
+                            return 0;
+                        }
+                    }
                     let mapped_lp = if is_client_mouse {
                         map_client_lparam(hwnd, w1, lp)
                     } else {
@@ -203,6 +230,7 @@ unsafe extern "system" fn subclass_proc(
 }
 
 pub fn install(app_handle: tauri::AppHandle) {
+    let _ = APP_HANDLE.set(app_handle.clone());
     std::thread::spawn(move || {
         for _ in 0..80 {
             if INSTALLED.load(Ordering::SeqCst) {

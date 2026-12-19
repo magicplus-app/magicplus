@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Spinner } from "@heroui/react";
 import { getTransport, type MagicPlusTransport } from "./lib/transport";
 import type { AppSnapshot, ChatMessage, PageId, ThemeMode } from "./lib/types";
 import { AppShell } from "./components/AppShell";
@@ -10,6 +9,7 @@ import { NetworkView } from "./components/NetworkView";
 import { TransfersView } from "./components/TransfersView";
 import { ClipboardView } from "./components/ClipboardView";
 import { SettingsView } from "./components/SettingsView";
+import { MagicPlusLogo } from "./components/MagicPlusLogo";
 
 function applyDocumentTheme(mode: ThemeMode) {
   const prefersDark =
@@ -100,8 +100,8 @@ export function App() {
 
   if (!snapshot || !transport) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-[var(--mp-rail)]">
-        <Spinner size="md" />
+      <div className="flex h-full w-full items-center justify-center bg-[var(--mp-rail)] text-[var(--mp-ink)]">
+        <MagicPlusLogo animated size={44} />
       </div>
     );
   }
@@ -290,8 +290,6 @@ export function App() {
               })
               .catch((e) => showToast(e instanceof Error ? e.message : "Ouverture impossible"));
           }}
-          onAddManual={(addr) => void runAction(() => transport.addManualAddress(addr))}
-          onRemoveManual={(addr) => void runAction(() => transport.removeManualAddress(addr))}
         />
       )}
 
@@ -299,11 +297,38 @@ export function App() {
         <TransfersView
           transfers={snapshot.transfers}
           received={snapshot.received}
+          peers={snapshot.peers}
+          conversations={snapshot.conversations}
           receiveFolder={snapshot.settings.receiveFolder}
-          onSendFiles={() => void runAction(() => transport.pickAndSendFiles())}
+          runtime={snapshot.runtime}
+          getPreviewUrl={(p) => transport.getFilePreviewUrl(p)}
+          onReadTextPreview={(p) => transport.readTextPreview(p)}
+          onSendFiles={(peerIds) => void runAction(() => transport.pickAndSendFiles(peerIds))}
+          onSendPaths={async (paths, peerIds) => {
+            await runAction(async () => {
+              const count = await transport.sendPaths(paths, peerIds);
+              showToast(count > 1 ? `${count} fichiers envoyés` : "Fichier envoyé");
+            });
+          }}
+          onSendClipboardFile={async (name, b64, peerIds) => {
+            await runAction(async () => {
+              await transport.sendClipboardFile(name, b64, peerIds);
+              showToast(`${name} envoyé`);
+            });
+          }}
+          onSendToConversation={async (cid, path) => {
+            await runAction(
+              () => transport.sendFileToConversation(cid, path),
+              "Fichier partagé dans la discussion"
+            );
+          }}
+          onSubscribeDrop={(handler) => transport.onFileDrop(handler)}
           onCancel={(id) => void runAction(() => transport.cancelTransfer(id))}
           onOpenPath={(p) => void runAction(() => transport.openPath(p))}
+          onRevealPath={(p) => void runAction(() => transport.revealPath(p))}
+          onCopyText={(t) => void runAction(() => transport.copyText(t), "Chemin copié")}
           onRemoveReceived={(id) => void runAction(() => transport.removeReceived(id))}
+          onNotify={showToast}
         />
       )}
 
@@ -329,6 +354,8 @@ export function App() {
             const folder = await transport.chooseReceiveFolder();
             if (folder) await reload(transport, activeConvId);
           }}
+          onAddManual={(addr) => void runAction(() => transport.addManualAddress(addr))}
+          onRemoveManual={(addr) => void runAction(() => transport.removeManualAddress(addr))}
           onLogout={async () => {
             await runAction(() => transport.logout());
           }}
