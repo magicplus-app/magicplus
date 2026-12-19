@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Avatar } from "@heroui/react";
 import type { AccountInfo, PresenceKind, ServerProfile } from "../lib/types";
 import { fontSpecFor, formatMemberSince } from "../lib/profileAssets";
+import { ImageIcon, Upload } from "./Icons";
 
 const AVATAR_TONES = [
   "bg-[#e8eefb] text-[#1d4ed8] dark:bg-[#1a2540] dark:text-[#7da6ff]",
@@ -59,6 +60,10 @@ export function ProfileCard({
   initials,
   presence,
   showMeta = false,
+  onEditAvatar,
+  onEditBanner,
+  mediaBusy = null,
+  bordered = true,
   className = "",
   children,
 }: {
@@ -67,6 +72,10 @@ export function ProfileCard({
   initials: string;
   presence: PresenceKind;
   showMeta?: boolean;
+  onEditAvatar?: () => void;
+  onEditBanner?: () => void;
+  mediaBusy?: "avatar" | "banner" | null;
+  bordered?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
@@ -77,38 +86,50 @@ export function ProfileCard({
     profile.themePrimary.toLowerCase() !== "#1d1d1d" ||
     profile.themeAccent.toLowerCase() !== "#121212";
   const memberSince = showMeta ? formatMemberSince(profile.createdMs) : null;
+  const surfaceBg = isCustomTheme
+    ? `linear-gradient(180deg, color-mix(in srgb, ${profile.themePrimary} 42%, var(--surface-secondary)) 0%, color-mix(in srgb, ${profile.themeAccent} 84%, var(--surface-secondary)) 100%)`
+    : "var(--surface-secondary)";
   const ringBg = isCustomTheme
-    ? `color-mix(in srgb, ${profile.themeAccent} 55%, var(--overlay))`
-    : "var(--overlay)";
+    ? `color-mix(in srgb, ${profile.themeAccent} 60%, var(--surface-secondary))`
+    : "var(--surface-secondary)";
+
+  const bannerStyle = profile.bannerUrl
+    ? { background: `center / cover no-repeat url(${profile.bannerUrl})` }
+    : isCustomTheme
+    ? { background: `linear-gradient(135deg, ${profile.themePrimary} 0%, ${profile.themeAccent} 100%)` }
+    : { background: "var(--surface-tertiary)" };
 
   return (
     <div
       data-profile-frame={profile.profileFrameId ?? undefined}
       data-profile-effect={profile.profileEffectId ?? undefined}
-      className={`relative w-full overflow-hidden rounded-[12px] ${className}`}
-      style={{
-        background: isCustomTheme
-          ? `linear-gradient(180deg, color-mix(in srgb, ${profile.themePrimary} 45%, var(--overlay)) 0%, color-mix(in srgb, ${profile.themeAccent} 82%, var(--overlay)) 100%)`
-          : "var(--overlay)",
-      }}
+      className={`relative w-full overflow-hidden rounded-[12px] ${
+        bordered ? "border border-[var(--border-secondary)]" : ""
+      } ${className}`}
+      style={{ background: surfaceBg }}
     >
       {/* Bannière */}
-      <div
-        className={`relative h-[88px] w-full ${
-          profile.bannerUrl || isCustomTheme ? "" : "border-b border-[var(--separator-secondary)]"
-        }`}
-        style={{
-          background: profile.bannerUrl
-            ? `center / cover no-repeat url(${profile.bannerUrl})`
-            : isCustomTheme
-            ? `linear-gradient(135deg, ${profile.themePrimary} 0%, ${profile.themeAccent} 100%)`
-            : "linear-gradient(135deg, var(--surface-tertiary) 0%, var(--mp-rail-active) 100%)",
-        }}
-      />
+      {onEditBanner ? (
+        <button
+          type="button"
+          onClick={onEditBanner}
+          disabled={mediaBusy === "banner"}
+          aria-label="Changer la bannière"
+          className="group relative block h-[78px] w-full cursor-pointer overflow-hidden text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--mp-signal)] disabled:cursor-wait"
+          style={bannerStyle}
+        >
+          <span className="absolute inset-0 flex items-center justify-center gap-1.5 bg-black/0 text-[12px] font-medium text-white opacity-0 transition-[opacity,background-color] duration-150 group-hover:bg-black/45 group-hover:opacity-100 group-focus-visible:bg-black/45 group-focus-visible:opacity-100">
+            <ImageIcon size={14} />
+            {mediaBusy === "banner" ? "Envoi…" : "Changer"}
+          </span>
+        </button>
+      ) : (
+        <div className="h-[78px] w-full" style={bannerStyle} />
+      )}
 
       <div className="px-4 pb-4">
         {/* Avatar + bulle statut personnalisé */}
-        <div className="-mt-9 mb-3 flex items-end gap-2.5">
+        <div className="-mt-8 mb-3 flex items-end gap-2.5">
           <div
             data-avatar-decoration={profile.avatarDecorationId ?? undefined}
             className="relative shrink-0 rounded-full"
@@ -117,61 +138,82 @@ export function ProfileCard({
               boxShadow: `0 0 0 4px ${ringBg}`,
             }}
           >
-            <Avatar className="h-[64px] w-[64px] shrink-0 rounded-full">
-              {avatarSrc ? (
-                <Avatar.Image
-                  src={avatarSrc}
-                  alt={shownName}
-                  className="h-full w-full rounded-full object-cover"
-                />
-              ) : null}
-              <Avatar.Fallback
-                className={`rounded-full text-[18px] font-semibold ${toneFor(shownName)}`}
+            {onEditAvatar ? (
+              <button
+                type="button"
+                onClick={onEditAvatar}
+                disabled={mediaBusy === "avatar"}
+                aria-label="Changer l'avatar"
+                className="group relative block h-[60px] w-[60px] cursor-pointer overflow-hidden rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)] disabled:cursor-wait"
               >
-                {initials.slice(0, 2).toUpperCase()}
-              </Avatar.Fallback>
-            </Avatar>
+                <Avatar className="h-full w-full rounded-full">
+                  {avatarSrc ? (
+                    <Avatar.Image
+                      src={avatarSrc}
+                      alt={shownName}
+                      className="h-full w-full rounded-full object-cover outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+                    />
+                  ) : null}
+                  <Avatar.Fallback
+                    className={`rounded-full text-[16px] font-semibold ${toneFor(shownName)}`}
+                  >
+                    {initials.slice(0, 2).toUpperCase()}
+                  </Avatar.Fallback>
+                </Avatar>
+                <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 text-white opacity-0 transition-[opacity,background-color] duration-150 group-hover:bg-black/50 group-hover:opacity-100 group-focus-visible:bg-black/50 group-focus-visible:opacity-100">
+                  <Upload size={15} />
+                </span>
+              </button>
+            ) : (
+              <Avatar className="h-[60px] w-[60px] shrink-0 rounded-full">
+                {avatarSrc ? (
+                  <Avatar.Image
+                    src={avatarSrc}
+                    alt={shownName}
+                    className="h-full w-full rounded-full object-cover outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+                  />
+                ) : null}
+                <Avatar.Fallback
+                  className={`rounded-full text-[16px] font-semibold ${toneFor(shownName)}`}
+                >
+                  {initials.slice(0, 2).toUpperCase()}
+                </Avatar.Fallback>
+              </Avatar>
+            )}
             <span
               aria-hidden="true"
-              className="absolute bottom-0 right-0 flex h-[18px] w-[18px] items-center justify-center rounded-full"
+              className="pointer-events-none absolute -bottom-0.5 -right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full"
               style={{
                 backgroundColor: ringBg,
                 boxShadow: `0 0 0 2px ${ringBg}`,
               }}
             >
-              <StatusGlyph status={presence} size={13} />
+              <StatusGlyph status={presence} size={12} />
             </span>
           </div>
 
           {profile.customStatus.trim() && (
-            <div className="mb-1 min-w-0 flex-1 rounded-[10px] border border-[var(--border-secondary)] bg-[var(--mp-rail)]/95 px-2.5 py-1.5">
-              <p className="line-clamp-2 text-[11.5px] leading-snug text-[var(--mp-ink)]">
+            <div className="mb-0.5 min-w-0 flex-1 rounded-[8px] border border-[var(--border-secondary)] bg-[var(--overlay)] px-2.5 py-1.5">
+              <p className="line-clamp-2 text-[12px] leading-[1.35] text-[var(--mp-ink)]">
                 {profile.customStatus}
               </p>
             </div>
           )}
         </div>
 
-        {/* Nom + plaque nominative (emplacement prêt) + identifiant */}
+        {/* Nom + identifiant */}
         <div data-nameplate={profile.nameplateId ?? undefined}>
-          <div className="flex items-center gap-2">
-            <p
-              className="min-w-0 truncate text-[18px] font-semibold leading-tight"
-              style={{
-                fontFamily: font.fontFamily,
-                letterSpacing: font.letterSpacing,
-                color: profile.nameColor ?? "var(--mp-ink)",
-              }}
-            >
-              {shownName}
-            </p>
-            {account.isDiscord && (
-              <span className="shrink-0 rounded-[5px] border border-[var(--border-secondary)] bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--mp-muted)]">
-                Discord
-              </span>
-            )}
-          </div>
-          <p className="mt-1 truncate text-[12.5px] text-[var(--mp-muted)]">
+          <p
+            className="truncate text-[17px] font-semibold leading-[1.2]"
+            style={{
+              fontFamily: font.fontFamily,
+              letterSpacing: font.letterSpacing,
+              color: profile.nameColor ?? "var(--mp-ink)",
+            }}
+          >
+            {shownName}
+          </p>
+          <p className="mt-1 truncate text-[12.5px] leading-[1.35] text-[var(--mp-muted)]">
             @{account.username}
             {profile.pronouns.trim() && <span>{" · "}{profile.pronouns.trim()}</span>}
             {account.devices.length > 0 && (
@@ -185,14 +227,14 @@ export function ProfileCard({
 
         {/* Bio */}
         {profile.bio.trim() && (
-          <p className="mt-3 whitespace-pre-line break-words text-[13px] leading-relaxed text-[var(--mp-ink)]/90">
+          <p className="mt-3 whitespace-pre-line break-words text-[13px] leading-[1.5] text-[var(--mp-ink)]/90 [text-wrap:pretty]">
             {profile.bio}
           </p>
         )}
 
         {memberSince && (
-          <div className="mt-3.5 border-t border-[var(--separator-secondary)] pt-3">
-            <p className="text-[11px] font-medium text-[var(--mp-muted)]">Membre depuis</p>
+          <div className="mt-3.5 border-t border-[var(--separator)] pt-2.5">
+            <p className="text-[11.5px] text-[var(--mp-muted)]">Membre depuis</p>
             <p className="mt-0.5 text-[12.5px] text-[var(--mp-ink)]">{memberSince}</p>
           </div>
         )}

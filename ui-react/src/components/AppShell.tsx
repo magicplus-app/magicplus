@@ -338,6 +338,7 @@ export function AppShell({
                   profile={serverProfile ?? fallbackProfileFromAccount(account, bio ?? "")}
                   initials={initials}
                   presence={presence}
+                  bordered={false}
                 >
                   {/* Bouton modifier le profil */}
                   <Button
