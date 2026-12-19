@@ -237,8 +237,16 @@ export function App() {
       directLanCount={snapshot.directLanCount}
       relayConnected={snapshot.relay.connected}
       account={snapshot.account}
+      bio={snapshot.settings.bio}
       presence={snapshot.settings.presence}
       onPresenceChange={(p) => void runAction(() => transport.setPresence(p))}
+      onCopyHandle={() =>
+        void runAction(
+          () => transport.copyText(`@${snapshot.account?.username ?? ""}`),
+          "Pseudo copié"
+        )
+      }
+      onLogout={() => void runAction(() => transport.logout())}
     >
       {page === "chat" && (
         <ChatView

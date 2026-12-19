@@ -31,6 +31,19 @@ export function presenceColor(presence: PresenceKind | "offline"): "success" | "
   }
 }
 
+export function presenceDotClass(presence: PresenceKind | "offline"): string {
+  switch (presence) {
+    case "online":
+      return "bg-[var(--mp-lan)]";
+    case "idle":
+      return "bg-[var(--mp-warning)]";
+    case "dnd":
+      return "bg-[var(--mp-danger)]";
+    default:
+      return "bg-[var(--mp-muted)]";
+  }
+}
+
 export function AvatarWithStatus({
   name,
   initials,
@@ -39,6 +52,7 @@ export function AvatarWithStatus({
   showStatus = false,
   online = false,
   presence,
+  ringColor = "var(--mp-canvas)",
 }: {
   name: string;
   initials: string;
@@ -47,6 +61,7 @@ export function AvatarWithStatus({
   showStatus?: boolean;
   online?: boolean;
   presence?: PresenceKind;
+  ringColor?: string;
 }) {
   const effective: PresenceKind | "offline" = presence ?? (online ? "online" : "offline");
   const avatar = (
@@ -60,14 +75,16 @@ export function AvatarWithStatus({
 
   if (!showStatus) return avatar;
 
+  const dotSize =
+    size === "lg" ? "h-3.5 w-3.5" : size === "md" ? "h-3 w-3" : "h-2.5 w-2.5";
+
   return (
     <Badge.Anchor className="shrink-0">
       {avatar}
-      <Badge
-        color={presenceColor(effective)}
-        placement="bottom-right"
-        size="sm"
-        className="ring-2 ring-[var(--mp-canvas)]"
+      <span
+        aria-hidden="true"
+        style={{ boxShadow: `0 0 0 2px ${ringColor}` }}
+        className={`pointer-events-none absolute -bottom-0.5 -right-0.5 rounded-full ${dotSize} ${presenceDotClass(effective)}`}
       />
     </Badge.Anchor>
   );

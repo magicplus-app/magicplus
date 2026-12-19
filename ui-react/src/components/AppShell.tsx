@@ -2,8 +2,12 @@ import { useState, type ReactNode } from "react";
 import { Button, Popover, Tabs, Tooltip } from "@heroui/react";
 import {
   ArrowLeftRight,
+  Check,
   ClipboardList,
+  Copy,
+  LogOut,
   MessageSquare,
+  Pencil,
   Settings,
   Sidebar,
   Users,
@@ -47,8 +51,11 @@ export function AppShell({
   directLanCount,
   relayConnected,
   account,
+  bio,
   presence,
   onPresenceChange,
+  onCopyHandle,
+  onLogout,
   children,
 }: {
   page: PageId;
@@ -60,10 +67,14 @@ export function AppShell({
   directLanCount: number;
   relayConnected: boolean;
   account: AccountInfo;
+  bio?: string;
   presence: PresenceKind;
   onPresenceChange: (presence: PresenceKind) => void;
+  onCopyHandle?: () => void;
+  onLogout?: () => void;
   children: ReactNode;
 }) {
+  const [statusOpen, setStatusOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(COLLAPSE_KEY);
@@ -100,12 +111,17 @@ export function AppShell({
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-[var(--mp-canvas)] text-[var(--mp-ink)]">
-      {/* Rail latéral gauche seul encadré et décollé des bords */}
-      <aside
-        className={`my-2.5 ml-2.5 flex shrink-0 flex-col justify-between rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] py-2.5 shadow-[var(--mp-dock-shadow)] transition-[width] duration-200 ease-out ${
-          collapsed ? "w-[58px] px-2" : "w-[216px] px-2.5"
+      {/* Colonne gauche : dock navigation séparé + encadré profil indépendant */}
+      <div
+        className={`my-2.5 ml-2.5 flex shrink-0 flex-col gap-2 transition-[width] duration-200 ease-out ${
+          collapsed ? "w-[58px]" : "w-[216px]"
         }`}
       >
+        <aside
+          className={`flex min-h-0 flex-1 flex-col justify-between rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] py-2.5 shadow-[var(--mp-dock-shadow)] ${
+            collapsed ? "px-2" : "px-2.5"
+          }`}
+        >
         {/* Haut : marque + bouton déplier/replier + navigation */}
         <div className="flex flex-col gap-1.5">
           <div
@@ -222,7 +238,7 @@ export function AppShell({
           </Tabs>
         </div>
 
-        {/* Bas du rail : paramètres et présence */}
+        {/* Bas du rail : paramètres */}
         <div className="flex flex-col gap-0.5 pt-2">
           <div className="mx-1 mb-1 border-t border-[var(--mp-hairline)]" />
 
@@ -256,15 +272,18 @@ export function AppShell({
               <span className="truncate">Paramètres</span>
             </button>
           )}
+        </div>
+        </aside>
 
-          {/* Menu présence */}
-          <Popover>
+        {/* Encadré profil indépendant avec popover simplifié façon Discord */}
+        <div className="rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-1.5 shadow-[var(--mp-dock-shadow)]">
+          <Popover onOpenChange={(open) => { if (!open) setStatusOpen(false); }}>
             <Button
               variant="ghost"
-              className={`mt-1 h-auto w-full rounded-[8px] transition-colors hover:bg-[var(--mp-rail-hover)] ${
+              className={`h-auto w-full rounded-[8px] transition-colors hover:bg-[var(--mp-rail-hover)] ${
                 collapsed ? "justify-center p-1" : "justify-start gap-2.5 px-2 py-1.5"
               }`}
-              aria-label="Statut de présence"
+              aria-label="Profil et statut"
             >
               <AvatarWithStatus
                 name={account.displayName || account.username}
@@ -273,6 +292,7 @@ export function AppShell({
                 size="sm"
                 showStatus
                 presence={presence}
+                ringColor="var(--mp-rail)"
               />
               {!collapsed && (
                 <div className="min-w-0 flex-1 text-left">
@@ -285,38 +305,143 @@ export function AppShell({
                 </div>
               )}
             </Button>
-            <Popover.Content placement="right bottom" offset={10} className="w-52 p-1.5">
+            <Popover.Content
+              placement="right bottom"
+              offset={10}
+              className="w-[272px] overflow-hidden rounded-[12px] border border-[var(--border-tertiary)] bg-[var(--overlay)] p-0 shadow-[var(--overlay-shadow)]"
+            >
               <Popover.Dialog className="outline-none">
-                <div className="border-b border-[var(--mp-hairline)] px-2.5 pb-2 pt-1.5">
-                  <p className="truncate text-[13px] font-semibold text-[var(--mp-ink)]">
+                {/* Bandeau sobre */}
+                <div className="h-14 w-full bg-gradient-to-br from-[var(--surface-tertiary)] to-[var(--surface-secondary)]" />
+
+                <div className="px-3.5 pb-3.5">
+                  {/* Avatar superposé */}
+                  <div className="-mt-7 mb-2.5 flex items-end justify-between gap-2">
+                    <div className="rounded-full bg-[var(--overlay)] p-1">
+                      <AvatarWithStatus
+                        name={account.displayName || account.username}
+                        initials={initials}
+                        src={account.avatarUrl}
+                        size="lg"
+                        showStatus
+                        presence={presence}
+                        ringColor="var(--overlay)"
+                      />
+                    </div>
+                    {account.isDiscord && (
+                      <span className="mb-1 rounded-[6px] border border-[var(--border-secondary)] bg-[var(--surface-secondary)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--mp-muted)]">
+                        Discord
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Identité */}
+                  <p className="truncate text-[16px] font-semibold leading-tight text-[var(--mp-ink)]">
                     {account.displayName || account.username}
                   </p>
-                  <p className="truncate text-[11.5px] text-[var(--mp-muted)]">
+                  <p className="mt-0.5 truncate text-[12.5px] text-[var(--mp-muted)]">
                     @{account.username}
+                    {account.devices.length > 0 && (
+                      <span>
+                        {" · "}
+                        {account.devices.length} appareil{account.devices.length > 1 ? "s" : ""}
+                      </span>
+                    )}
                   </p>
-                </div>
-                <div className="mt-1 flex flex-col gap-0.5">
-                  {PRESENCE_OPTIONS.map((opt) => (
+                  {bio && bio.trim() && (
+                    <p className="mt-2 line-clamp-2 text-[12px] leading-relaxed text-[var(--mp-muted)]">
+                      {bio}
+                    </p>
+                  )}
+
+                  {/* Bouton modifier le profil */}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onPress={onOpenSettings}
+                    className="mt-3 w-full justify-center"
+                  >
+                    <Pencil size={13.5} />
+                    Modifier le profil
+                  </Button>
+
+                  {/* Actions regroupées façon Discord simplifié */}
+                  <div className="mt-3 overflow-hidden rounded-[9px] border border-[var(--border-secondary)] bg-[var(--surface-secondary)] p-1">
                     <button
-                      key={opt.value}
                       type="button"
-                      onClick={() => onPresenceChange(opt.value)}
-                      className={`flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] transition-colors ${
-                        presence === opt.value
-                          ? "bg-[var(--mp-rail-active)] font-medium text-[var(--mp-ink)]"
-                          : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
-                      }`}
+                      onClick={() => setStatusOpen((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors hover:bg-[var(--mp-rail-hover)]"
                     >
-                      <span className={`h-2 w-2 rounded-full ${opt.dot}`} />
-                      <span>{opt.label}</span>
+                      <span className="flex items-center gap-2.5">
+                        <span
+                          className={`h-2.5 w-2.5 rounded-full ${
+                            PRESENCE_OPTIONS.find((o) => o.value === presence)?.dot ??
+                            "bg-[var(--mp-muted)]"
+                          }`}
+                        />
+                        <span>
+                          {PRESENCE_OPTIONS.find((o) => o.value === presence)?.label ?? "En ligne"}
+                        </span>
+                      </span>
+                      <span className="text-[11px] text-[var(--mp-muted)]">
+                        {statusOpen ? "Masquer" : "Changer"}
+                      </span>
                     </button>
-                  ))}
+
+                    {statusOpen && (
+                      <div className="mt-0.5 flex flex-col gap-0.5 border-t border-[var(--mp-hairline)] pt-1">
+                        {PRESENCE_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => {
+                              onPresenceChange(opt.value);
+                              setStatusOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                              presence === opt.value
+                                ? "bg-[var(--mp-rail-active)] font-medium text-[var(--mp-ink)]"
+                                : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <span className={`h-2 w-2 rounded-full ${opt.dot}`} />
+                              <span>{opt.label}</span>
+                            </span>
+                            {presence === opt.value && <Check size={13} />}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {onCopyHandle && (
+                      <button
+                        type="button"
+                        onClick={onCopyHandle}
+                        className="mt-0.5 flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-ink)] transition-colors hover:bg-[var(--mp-rail-hover)]"
+                      >
+                        <Copy size={14} className="text-[var(--mp-muted)]" />
+                        <span>Copier le pseudo</span>
+                      </button>
+                    )}
+
+                    {onLogout && (
+                      <button
+                        type="button"
+                        onClick={onLogout}
+                        className="mt-0.5 flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-[var(--mp-danger-ink)] transition-colors hover:bg-[var(--mp-danger-soft)]"
+                      >
+                        <LogOut size={14} />
+                        <span>Se déconnecter</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </Popover.Dialog>
             </Popover.Content>
           </Popover>
         </div>
-      </aside>
+      </div>
 
       {/* Contenu principal directement sur le canvas, sans conteneur ni contour */}
       <main className="ml-2 flex min-w-0 flex-1 flex-col overflow-hidden">
