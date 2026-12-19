@@ -113,27 +113,36 @@ export const LogOut = makeIcon(<><path fill="currentColor" fillRule="evenodd" d=
 export const MessageSquare = makeIcon(
   <>
     <path
-      className="mp-chat-bubble"
-      fill="currentColor"
-      fillRule="evenodd"
-      d="m4.843 10.944l-.194 2.335a.204.204 0 0 0 .339.17l2.21-1.964l.589.013L8 11.5c1.695 0 3.087-.44 4.02-1.177c.89-.702 1.48-1.76 1.48-3.323s-.59-2.62-1.48-3.323C11.087 2.94 9.695 2.5 8 2.5s-3.087.44-4.02 1.177C3.09 4.38 2.5 5.437 2.5 7c0 1.648.656 2.742 1.648 3.448zm1.141 3.625l1.77-1.572Q7.875 13 8 13c3.866 0 7-2 7-6s-3.134-6-7-6s-7 2-7 6c0 2.117.878 3.674 2.277 4.67l-.123 1.484a1.704 1.704 0 0 0 2.83 1.415"
-      clipRule="evenodd"
+      className="mp-chat-back"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      d="M5.6 5.2V4.8C5.6 3.31 6.81 2.1 8.3 2.1H11.85C13.34 2.1 14.55 3.31 14.55 4.8V6.15C14.55 7.08 14.2 7.9 13.68 8.48V10.15C13.68 10.56 13.21 10.78 12.88 10.54L11.2 9.3"
     />
-    <circle className="mp-chat-dot mp-chat-dot-1" cx="5.4" cy="7" r="0.9" fill="currentColor" />
-    <circle className="mp-chat-dot mp-chat-dot-2" cx="8" cy="7" r="0.9" fill="currentColor" />
-    <circle className="mp-chat-dot mp-chat-dot-3" cx="10.6" cy="7" r="0.9" fill="currentColor" />
+    <path
+      className="mp-chat-front"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      d="M4.15 5.2H8.55C10.04 5.2 11.25 6.41 11.25 7.9V9.3C11.25 10.79 10.04 12 8.55 12H5.55L3.08 13.85C2.75 14.09 2.28 13.86 2.28 13.45V11.6C1.78 11.02 1.45 10.22 1.45 9.3V7.9C1.45 6.41 2.66 5.2 4.15 5.2Z"
+    />
   </>,
   <>
     <path
-      className="mp-chat-bubble"
+      className="mp-chat-back"
       fill="currentColor"
-      fillRule="evenodd"
-      d="M8 13c3.866 0 7-2 7-6s-3.134-6-7-6s-7 2-7 6c0 2.16.914 3.737 2.364 4.73l.09 2.161a1.157 1.157 0 0 0 1.857.872l2.322-1.77Q7.816 13 8 13"
-      clipRule="evenodd"
+      fillOpacity="0.45"
+      d="M8.3 1.5H11.85C13.67 1.5 15.15 2.98 15.15 4.8V6.15C15.15 7.2 14.78 8.15 14.28 8.8V10.3C14.28 11.08 13.38 11.51 12.76 11.05L10.8 9.6C9.4 9.6 8.3 9.2 7.5 8.8C6 8.2 5 6.9 5 5.2V4.8C5 2.98 6.48 1.5 8.3 1.5Z"
     />
-    <circle className="mp-chat-dot mp-chat-dot-cut mp-chat-dot-1" cx="5.4" cy="7" r="0.95" />
-    <circle className="mp-chat-dot mp-chat-dot-cut mp-chat-dot-2" cx="8" cy="7" r="0.95" />
-    <circle className="mp-chat-dot mp-chat-dot-cut mp-chat-dot-3" cx="10.6" cy="7" r="0.95" />
+    <path
+      className="mp-chat-front"
+      fill="currentColor"
+      d="M4.15 4.6H8.55C10.37 4.6 11.85 6.08 11.85 7.9V9.3C11.85 11.12 10.37 12.6 8.55 12.6H5.75L3.32 14.42C2.69 14.89 1.78 14.45 1.78 13.66V11.95C1.2 11.27 0.85 10.33 0.85 9.3V7.9C0.85 6.08 2.33 4.6 4.15 4.6Z"
+    />
   </>
 );
 export const MessageSquarePlus = makeIcon(<><path fill="currentColor" fillRule="evenodd" d="m4.772 11.795l.071-.851l-.695-.496C3.156 9.743 2.5 8.648 2.5 7c0-1.563.59-2.62 1.48-3.323C4.913 2.94 6.305 2.5 8 2.5s3.087.44 4.02 1.177c.89.702 1.48 1.76 1.48 3.323s-.59 2.62-1.48 3.323C11.087 11.06 9.695 11.5 8 11.5q-.108 0-.213-.002l-.59-.013l-.44.391l-1.77 1.572a.204.204 0 0 1-.338-.17zm2.981 1.202L5.984 14.57a1.704 1.704 0 0 1-2.83-1.415l.123-1.484C1.877 10.674 1 9.117 1 7c0-4 3.134-6 7-6s7 2 7 6s-3.134 6-7 6q-.124 0-.247-.003M8.75 5a.75.75 0 0 0-1.5 0v1.25H6a.75.75 0 0 0 0 1.5h1.25V9a.75.75 0 0 0 1.5 0V7.75H10a.75.75 0 0 0 0-1.5H8.75z" clipRule="evenodd"/></>);

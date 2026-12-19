@@ -664,23 +664,8 @@
   transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
 }
 
-.mp-chat-dot {
-  opacity: 0;
-}
-
-.mp-chat-dot-cut {
-  fill: var(--mp-rail-active);
-}
-
 .mp-nav-btn:hover .mp-nav-ico {
   opacity: 1;
-}
-
-@keyframes mp-ico-chat-dot-wave {
-  0% { opacity: 0; transform: translateY(0.8px) scale(0.6); }
-  40% { opacity: 1; transform: translateY(-1.1px) scale(1); }
-  75% { opacity: 0.95; transform: translateY(0.2px) scale(1); }
-  100% { opacity: 0.95; transform: translateY(0) scale(1); }
 }
 
 @keyframes mp-ico-wave-pulse {
@@ -707,16 +692,12 @@
   100% { transform: translateY(-0.4px) rotate(-1.5deg); }
 }
 
-.mp-nav-btn:hover .mp-ico-chat .mp-chat-dot-1 {
-  animation: mp-ico-chat-dot-wave 380ms 0ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+.mp-nav-btn:hover .mp-ico-chat .mp-chat-front {
+  transform: translate(-0.55px, 0.35px);
 }
 
-.mp-nav-btn:hover .mp-ico-chat .mp-chat-dot-2 {
-  animation: mp-ico-chat-dot-wave 380ms 90ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-}
-
-.mp-nav-btn:hover .mp-ico-chat .mp-chat-dot-3 {
-  animation: mp-ico-chat-dot-wave 380ms 180ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+.mp-nav-btn:hover .mp-ico-chat .mp-chat-back {
+  transform: translate(0.75px, -0.55px);
 }
 
 .mp-nav-btn:hover .mp-ico-friends .mp-user-main {
