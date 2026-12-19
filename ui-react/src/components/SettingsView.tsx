@@ -31,7 +31,7 @@ type AccountSubId = "account-info" | "account-security" | "account-identity";
 interface NavItemDef {
   id: SectionId;
   label: string;
-  icon: ComponentType<{ className?: string; strokeWidth?: number }>;
+  icon: ComponentType<{ className?: string; strokeWidth?: number; size?: number | string; filled?: boolean }>;
   keywords: string;
   children?: Array<{
     id: AccountSubId;
@@ -426,7 +426,11 @@ export function SettingsModal({
                               : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
                           }`}
                         >
-                          <Icon className="h-[16px] w-[16px] shrink-0" strokeWidth={active ? 2.1 : 1.8} />
+                          <Icon
+                            size={16}
+                            filled={active}
+                            className={`h-[16px] w-[16px] shrink-0 ${active ? "text-[var(--mp-ink)]" : "opacity-80"}`}
+                          />
                           <span className="truncate">{item.label}</span>
                         </button>
 

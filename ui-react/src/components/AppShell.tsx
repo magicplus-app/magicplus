@@ -184,6 +184,7 @@ export function AppShell({
                 >
                   <Icon
                     size={16}
+                    filled={active}
                     className={`shrink-0 ${active ? "text-[var(--mp-ink)]" : "opacity-80"}`}
                   />
                   {!collapsed && <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>}
@@ -237,7 +238,7 @@ export function AppShell({
                     : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
                 }`}
               >
-                <Settings size={16} />
+                <Settings size={16} filled={settingsOpen} />
               </button>
               <Tooltip.Content placement="right">Paramètres</Tooltip.Content>
             </Tooltip>
@@ -251,7 +252,7 @@ export function AppShell({
                   : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
               }`}
             >
-              <Settings size={16} className="shrink-0" />
+              <Settings size={16} filled={settingsOpen} className="shrink-0" />
               <span className="truncate">Paramètres</span>
             </button>
           )}
