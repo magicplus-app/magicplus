@@ -476,7 +476,7 @@ export function SettingsModal({
                   onClose();
                   await onLogout();
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-rose-500 transition-colors hover:bg-rose-500/10"
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-[var(--mp-danger-ink)] transition-colors hover:bg-[var(--mp-danger-soft)]"
               >
                 <LogOut className="h-4 w-4 shrink-0" />
                 <span>Déconnexion</span>

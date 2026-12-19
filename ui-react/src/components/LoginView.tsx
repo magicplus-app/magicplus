@@ -39,7 +39,7 @@ export function LoginView({
           <div className="flex items-center gap-2 text-[12.5px] text-[var(--mp-muted)]">
             <span
               className={`h-2 w-2 rounded-full ${
-                relay.connected ? "bg-[var(--mp-lan)]" : "bg-amber-500"
+                relay.connected ? "bg-[var(--mp-lan)]" : "bg-[var(--mp-warning)]"
               }`}
             />
             <span>
@@ -82,7 +82,7 @@ export function LoginView({
         )}
 
         {error && (
-          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+          <div className="mt-4 rounded-lg border border-[var(--mp-danger)]/35 bg-[var(--mp-danger-soft)] px-3 py-2 text-[12.5px] text-[var(--mp-danger-ink)]">
             {error}
           </div>
         )}

@@ -303,7 +303,7 @@ export function FriendsView({
         {/* Colonne principale */}
         <div className="mp-scroll flex-1 overflow-y-auto px-5 py-4 sm:px-6">
           {social.error && (
-            <div className="mb-4 rounded-[8px] border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+            <div className="mb-4 rounded-[8px] border border-[var(--mp-danger)]/35 bg-[var(--mp-danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--mp-danger-ink)]">
               {social.error}
             </div>
           )}

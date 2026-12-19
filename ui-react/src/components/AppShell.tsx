@@ -31,9 +31,9 @@ const PRESENCE_OPTIONS: Array<{
   label: string;
   dot: string;
 }> = [
-  { value: "online", label: "En ligne", dot: "bg-emerald-500" },
-  { value: "idle", label: "Inactif", dot: "bg-amber-400" },
-  { value: "dnd", label: "Ne pas déranger", dot: "bg-rose-500" },
+  { value: "online", label: "En ligne", dot: "bg-[var(--mp-lan)]" },
+  { value: "idle", label: "Inactif", dot: "bg-[var(--mp-warning)]" },
+  { value: "dnd", label: "Ne pas déranger", dot: "bg-[var(--mp-danger)]" },
   { value: "invisible", label: "Invisible", dot: "bg-zinc-400" },
 ];
 
@@ -136,7 +136,7 @@ export function AppShell({
                           ? "bg-[var(--mp-lan)]"
                           : relayConnected
                           ? "bg-[var(--mp-signal)]"
-                          : "bg-amber-500"
+                          : "bg-[var(--mp-warning)]"
                       }`}
                     />
                     <span className="truncate">{statusLine}</span>

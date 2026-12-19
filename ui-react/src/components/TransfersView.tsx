@@ -543,7 +543,7 @@ export function TransfersView({
             {ext}
           </span>
           {missing && (
-            <span className="absolute bottom-2 left-2 rounded-md bg-amber-600/90 px-1.5 py-0.5 text-[10px] font-medium text-white">
+            <span className="absolute bottom-2 left-2 rounded-md bg-[var(--mp-warning)]/90 px-1.5 py-0.5 text-[10px] font-medium text-[#1c1307]">
               Déplacé
             </span>
           )}
@@ -1076,7 +1076,7 @@ export function TransfersView({
                             );
                           }
                           if (textError) {
-                            return <p className="text-[13px] text-rose-500">{textError}</p>;
+                            return <p className="text-[13px] text-[var(--mp-danger-ink)]">{textError}</p>;
                           }
                           return (
                             <pre className="mp-scroll max-h-[60vh] w-full overflow-auto rounded-lg bg-[var(--mp-canvas)] p-4 text-[12px] leading-relaxed text-[var(--mp-ink)]">

@@ -567,7 +567,7 @@ export function ChatView({
                               <button
                                 type="button"
                                 onClick={() => void onDelete(active.id, msg.id)}
-                                className="rounded-md p-1 text-[var(--mp-muted)] hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
+                                className="rounded-md p-1 text-[var(--mp-muted)] hover:bg-[var(--mp-danger-soft)] hover:text-[var(--mp-danger-ink)]"
                                 aria-label="Supprimer"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -608,7 +608,7 @@ export function ChatView({
                       <div key={m.id} className="flex items-center gap-2 rounded-md px-1.5 py-1">
                         <span
                           className={`h-2 w-2 rounded-full ${
-                            m.online ? "bg-emerald-500" : "bg-zinc-400"
+                            m.online ? "bg-[var(--mp-lan)]" : "bg-zinc-500"
                           }`}
                         />
                         <span className="truncate text-[13px] text-[var(--mp-ink)]">
@@ -808,7 +808,7 @@ export function ChatView({
                     </div>
                   )}
                 </div>
-                {modalError && <p className="text-[12.5px] text-rose-600">{modalError}</p>}
+                {modalError && <p className="text-[12.5px] text-[var(--mp-danger-ink)]">{modalError}</p>}
               </Modal.Body>
               <Modal.Footer>
                 <Button variant="ghost" onPress={() => setNewGroupOpen(false)}>
@@ -857,7 +857,7 @@ export function ChatView({
                     </Checkbox.Content>
                   </Checkbox>
                 ))}
-                {modalError && <p className="text-[12.5px] text-rose-600">{modalError}</p>}
+                {modalError && <p className="text-[12.5px] text-[var(--mp-danger-ink)]">{modalError}</p>}
               </Modal.Body>
               <Modal.Footer>
                 <Button variant="ghost" onPress={() => setAddMembersOpen(false)}>

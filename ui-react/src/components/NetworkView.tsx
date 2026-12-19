@@ -83,9 +83,9 @@ export function NetworkView({
 
           {/* Alerte pare-feu Windows uniquement si bloqué */}
           {snapshot.firewallBlocked && (
-            <div className="flex items-center justify-between gap-4 rounded-[10px] border border-amber-300 bg-amber-50 px-5 py-4 dark:border-amber-800 dark:bg-amber-950/30">
+            <div className="flex items-center justify-between gap-4 rounded-[10px] border border-[var(--mp-warning)]/40 bg-[var(--mp-warning-soft)] px-5 py-4">
               <div className="flex items-start gap-3">
-                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[var(--mp-warning-ink)]" />
                 <div>
                   <p className="text-[13.5px] font-semibold text-[var(--mp-ink)]">
                     Le pare-feu Windows bloque les connexions directes
