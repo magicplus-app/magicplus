@@ -415,6 +415,9 @@
 .tabs__tab {
   border-radius: 6px !important;
   color: var(--mp-muted);
+  white-space: nowrap !important;
+  width: auto !important;
+  flex: 1 0 auto !important;
 }
 
 .tabs__tab[data-selected="true"] {

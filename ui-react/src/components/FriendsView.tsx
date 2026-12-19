@@ -239,6 +239,7 @@ export function FriendsView({
           <span className="h-4 w-px shrink-0 bg-[var(--mp-hairline)]" aria-hidden="true" />
 
           <Tabs
+            className="w-fit shrink-0"
             selectedKey={tab === "add" ? "" : tab}
             onSelectionChange={(key) => {
               const next = String(key) as FriendTab;
@@ -247,8 +248,8 @@ export function FriendsView({
               }
             }}
           >
-            <Tabs.ListContainer>
-              <Tabs.List aria-label="Filtrer les amis">
+            <Tabs.ListContainer className="w-max">
+              <Tabs.List aria-label="Filtrer les amis" className="flex-nowrap">
                 <Tabs.Tab id="online" className="h-7 px-3 text-[12.5px]">
                   En ligne
                   <Tabs.Indicator />
