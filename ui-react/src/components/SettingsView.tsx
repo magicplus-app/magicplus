@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import { Button, Chip, Input, Label, Switch, TextField } from "@heroui/react";
+import { Button, Chip, Input, Label, SearchField, Switch, TextField } from "@heroui/react";
 import {
   Bell,
   ChevronRight,
@@ -10,7 +10,6 @@ import {
   Network,
   Palette,
   Pencil,
-  Search,
   User,
   X,
 } from "./Icons";
@@ -374,27 +373,18 @@ export function SettingsModal({
             </button>
 
             {/* Recherche */}
-            <div className="relative mt-2.5">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--mp-muted)]" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Rechercher"
-                aria-label="Rechercher un paramètre"
-                className="h-8 w-full rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] pl-8 pr-7 text-[13px] text-[var(--mp-ink)] placeholder:text-[var(--mp-muted)] outline-none transition-colors focus:border-[var(--mp-signal)]"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery("")}
-                  aria-label="Effacer la recherche"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              aria-label="Rechercher un paramètre"
+              className="mt-2.5 w-full"
+            >
+              <SearchField.Group className="h-8 rounded-lg">
+                <SearchField.SearchIcon />
+                <SearchField.Input placeholder="Rechercher" className="text-[13px]" />
+                <SearchField.ClearButton />
+              </SearchField.Group>
+            </SearchField>
           </div>
 
           {/* Sections */}

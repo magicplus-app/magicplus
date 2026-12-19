@@ -1,12 +1,11 @@
 import { useMemo, useState } from "react";
-import { Button, Chip, Dropdown, Label } from "@heroui/react";
+import { Button, Chip, Dropdown, Label, SearchField, Tabs } from "@heroui/react";
 import {
   Check,
   Laptop,
   MessageSquare,
   MoreVertical,
   Plus,
-  Search,
   UserMinus,
   UserPlus,
   Users,
@@ -227,13 +226,6 @@ export function FriendsView({
     </div>
   );
 
-  const navTabClass = (active: boolean) =>
-    `inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--mp-signal)]/45 ${
-      active
-        ? "bg-[var(--mp-rail-active)] text-[var(--mp-ink)]"
-        : "text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
-    }`;
-
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Barre supérieure compacte façon Discord */}
@@ -246,50 +238,52 @@ export function FriendsView({
 
           <span className="h-4 w-px shrink-0 bg-[var(--mp-hairline)]" aria-hidden="true" />
 
-          <button
-            type="button"
-            onClick={() => setTab("online")}
-            className={navTabClass(tab === "online")}
+          <Tabs
+            selectedKey={tab === "add" ? "" : tab}
+            onSelectionChange={(key) => {
+              const next = String(key) as FriendTab;
+              if (next === "online" || next === "all" || next === "pending") {
+                setTab(next);
+              }
+            }}
           >
-            En ligne
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("all")}
-            className={navTabClass(tab === "all")}
-          >
-            Tous
-          </button>
-          {(pendingTotal > 0 || tab === "pending") && (
-            <button
-              type="button"
-              onClick={() => setTab("pending")}
-              className={navTabClass(tab === "pending")}
-            >
-              <span>En attente</span>
-              {pendingTotal > 0 && (
-                <span className="rounded-[6px] bg-[var(--mp-badge-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--mp-signal-ink)]">
-                  {pendingTotal}
-                </span>
-              )}
-            </button>
-          )}
+            <Tabs.ListContainer>
+              <Tabs.List aria-label="Filtrer les amis">
+                <Tabs.Tab id="online" className="h-7 px-3 text-[12.5px]">
+                  En ligne
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+                <Tabs.Tab id="all" className="h-7 px-3 text-[12.5px]">
+                  Tous
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+                {(pendingTotal > 0 || tab === "pending") && (
+                  <Tabs.Tab id="pending" className="h-7 gap-1.5 px-3 text-[12.5px]">
+                    <span>En attente</span>
+                    {pendingTotal > 0 && (
+                      <span className="rounded-[5px] bg-[var(--mp-badge-bg)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--mp-signal-ink)]">
+                        {pendingTotal}
+                      </span>
+                    )}
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                )}
+              </Tabs.List>
+            </Tabs.ListContainer>
+          </Tabs>
 
-          <button
-            type="button"
-            onClick={() => {
+          <Button
+            size="sm"
+            variant={tab === "add" ? "outline" : "primary"}
+            onPress={() => {
               setTab("add");
               if (social.search.length === 0) onSearch(addQuery);
             }}
-            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] px-3 text-[13px] font-medium transition-all ${
-              tab === "add"
-                ? "bg-[var(--mp-signal-soft)] text-[var(--mp-signal)] border border-[var(--mp-signal)]/30"
-                : "mp-btn-primary"
-            }`}
+            className="h-8 shrink-0"
           >
             <Plus size={14} />
             Ajouter
-          </button>
+          </Button>
         </div>
 
         <Button size="sm" variant="outline" onPress={onNewGroup} className="shrink-0">
@@ -327,30 +321,22 @@ export function FriendsView({
                 }}
                 className="flex flex-wrap items-center gap-2.5"
               >
-                <div className="relative min-w-[220px] flex-1">
-                  <Search
-                    size={16}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--mp-muted)]"
-                  />
-                  <input
-                    type="text"
-                    value={addQuery}
-                    onChange={(e) => setAddQuery(e.target.value)}
-                    placeholder="Saisissez un pseudo ou un nom…"
-                    aria-label="Rechercher un utilisateur"
-                    className="h-9 w-full rounded-[8px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] pl-9 pr-8 text-[13px] text-[var(--mp-ink)] placeholder:text-[var(--mp-muted)] outline-none transition-colors focus:border-[var(--mp-signal)]"
-                  />
-                  {addQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setAddQuery("")}
-                      aria-label="Effacer"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
+                <SearchField
+                  value={addQuery}
+                  onChange={setAddQuery}
+                  onSubmit={(val) => onSearch(val)}
+                  aria-label="Rechercher un utilisateur"
+                  className="min-w-[220px] flex-1"
+                >
+                  <SearchField.Group className="h-9 rounded-lg">
+                    <SearchField.SearchIcon />
+                    <SearchField.Input
+                      placeholder="Saisissez un pseudo ou un nom…"
+                      className="text-[13px]"
+                    />
+                    <SearchField.ClearButton />
+                  </SearchField.Group>
+                </SearchField>
                 <Button type="submit" variant="primary" size="sm" isPending={busy} className="h-9">
                   Rechercher
                 </Button>
@@ -371,31 +357,19 @@ export function FriendsView({
             </div>
           ) : (
             <div className="space-y-4">
-              {/* Barre de recherche pleine largeur façon Discord */}
-              <div className="relative">
-                <Search
-                  size={16}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--mp-muted)]"
-                />
-                <input
-                  type="text"
-                  value={filterQuery}
-                  onChange={(e) => setFilterQuery(e.target.value)}
-                  placeholder="Rechercher"
-                  aria-label="Filtrer la liste d'amis"
-                  className="h-9 w-full rounded-[8px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] pl-9 pr-8 text-[13px] text-[var(--mp-ink)] placeholder:text-[var(--mp-muted)] outline-none transition-colors focus:border-[var(--mp-signal)]"
-                />
-                {filterQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setFilterQuery("")}
-                    aria-label="Effacer la recherche"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
+              {/* Barre de recherche HeroUI pleine largeur */}
+              <SearchField
+                value={filterQuery}
+                onChange={setFilterQuery}
+                aria-label="Filtrer la liste d'amis"
+                className="w-full"
+              >
+                <SearchField.Group className="h-9 rounded-lg">
+                  <SearchField.SearchIcon />
+                  <SearchField.Input placeholder="Rechercher" className="text-[13px]" />
+                  <SearchField.ClearButton />
+                </SearchField.Group>
+              </SearchField>
 
               {/* Bandeau demandes reçues */}
               {tab !== "pending" && social.incoming.length > 0 && (

@@ -4,10 +4,14 @@ import {
   Chip,
   Dropdown,
   Label,
+  ListBox,
   Modal,
   ProgressBar,
   SearchField,
+  Select,
   Tabs,
+  ToggleButton,
+  ToggleButtonGroup,
 } from "@heroui/react";
 import {
   Archive,
@@ -676,19 +680,33 @@ export function TransfersView({
 
         <div className="flex items-center gap-2">
           {trustedPeers.length > 1 && (
-            <select
-              value={targetPeerId}
-              onChange={(e) => setTargetPeerId(e.target.value)}
+            <Select
               aria-label="Destinataire par défaut"
-              className="h-8 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-2.5 text-[12.5px] text-[var(--mp-ink)] outline-none focus:border-[var(--mp-signal)]"
+              value={targetPeerId}
+              onChange={(key) => {
+                if (key !== null) setTargetPeerId(String(key));
+              }}
+              className="w-[210px]"
             >
-              <option value="all">Tous les appareils associés</option>
-              {trustedPeers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              <Select.Trigger className="h-8 text-[12.5px]">
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover>
+                <ListBox>
+                  <ListBox.Item id="all" textValue="Tous les appareils associés">
+                    Tous les appareils associés
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                  {trustedPeers.map((p) => (
+                    <ListBox.Item key={p.id} id={p.id} textValue={p.name}>
+                      {p.name}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
           )}
           <Button size="sm" onPress={() => onSendFiles(targetPeerIds)}>
             <Upload className="h-4 w-4" />
@@ -787,57 +805,59 @@ export function TransfersView({
               </div>
 
               <div className="flex items-center gap-2">
-                {/* Tri */}
-                <div className="inline-flex rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-0.5">
-                  {(
-                    [
-                      { id: "recent", label: "Récents" },
-                      { id: "name", label: "Nom" },
-                      { id: "size", label: "Taille" },
-                    ] as Array<{ id: SortMode; label: string }>
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setSort(opt.id)}
-                      className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                        sort === opt.id
-                          ? "bg-[var(--mp-canvas)] text-[var(--mp-ink)] shadow-xs"
-                          : "text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+                {/* Tri (HeroUI Tabs) */}
+                <Tabs
+                  selectedKey={sort}
+                  onSelectionChange={(key) => setSort(String(key) as SortMode)}
+                >
+                  <Tabs.ListContainer>
+                    <Tabs.List aria-label="Trier les fichiers">
+                      <Tabs.Tab id="recent" className="h-7 px-2.5 text-[12px]">
+                        Récents
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                      <Tabs.Tab id="name" className="h-7 px-2.5 text-[12px]">
+                        Nom
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                      <Tabs.Tab id="size" className="h-7 px-2.5 text-[12px]">
+                        Taille
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                    </Tabs.List>
+                  </Tabs.ListContainer>
+                </Tabs>
 
-                {/* Mode d'affichage */}
-                <div className="inline-flex rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-0.5">
-                  <button
-                    type="button"
+                {/* Mode d'affichage (HeroUI ToggleButtonGroup) */}
+                <ToggleButtonGroup
+                  aria-label="Mode d'affichage"
+                  selectionMode="single"
+                  disallowEmptySelection
+                  selectedKeys={new Set([view])}
+                  onSelectionChange={(keys) => {
+                    const first = Array.from(keys)[0];
+                    if (first === "grid" || first === "list") setView(first);
+                  }}
+                >
+                  <ToggleButton
+                    id="grid"
+                    isIconOnly
+                    size="sm"
                     aria-label="Vue grille"
-                    onClick={() => setView("grid")}
-                    className={`rounded-md p-1.5 transition-colors ${
-                      view === "grid"
-                        ? "bg-[var(--mp-canvas)] text-[var(--mp-ink)] shadow-xs"
-                        : "text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
-                    }`}
+                    className="h-7 w-7 min-w-7"
                   >
                     <LayoutGrid className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
+                  </ToggleButton>
+                  <ToggleButton
+                    id="list"
+                    isIconOnly
+                    size="sm"
                     aria-label="Vue liste"
-                    onClick={() => setView("list")}
-                    className={`rounded-md p-1.5 transition-colors ${
-                      view === "list"
-                        ? "bg-[var(--mp-canvas)] text-[var(--mp-ink)] shadow-xs"
-                        : "text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
-                    }`}
+                    className="h-7 w-7 min-w-7"
                   >
                     <List className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                  </ToggleButton>
+                </ToggleButtonGroup>
               </div>
             </div>
           </div>
