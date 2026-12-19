@@ -11,6 +11,35 @@ import { ClipboardView } from "./components/ClipboardView";
 import { SettingsModal } from "./components/SettingsView";
 import { MagicPlusLogo } from "./components/MagicPlusLogo";
 
+const LOADING_PHRASES = [
+  "Pour votre santé, évitez de manger gras, salée, sucret, et au buffet à volonté.",
+  "Tout médicament peut exposé à des risques, parlez-en à votre pharmacien",
+  "Faites attention à l'espace entre le quai et le marche pied, en décendant.",
+  "Attention à l'intevale entre le train et le quai",
+  "Pour votre santé, mangez au moins 5 fruits et légumes par jours.",
+  "Dispositif médicale",
+  "Offre soumise à conditions.",
+  "Voir conditions en magasin.",
+  "Tous nos conseillers sont actuellement en ligne.",
+  "Cet appel est susceptible d’être enregistré.",
+  "Attention, sol glissant.",
+  "Prière de ne pas toucher.",
+  "Pour votre santé, évitez de grignoter entre les repas.",
+  "Pour votre santé, pratiquez une activité physique régulière.",
+  "L’abus d’alcool est dangereux pour la santé. À consommer avec modération.",
+];
+
+function getInitialLoadingPhrase(): string {
+  if (typeof window !== "undefined") {
+    const existing = (window as { __mpLoadingPhrase?: string }).__mpLoadingPhrase;
+    if (existing) return existing;
+    const chosen = LOADING_PHRASES[Math.floor(Math.random() * LOADING_PHRASES.length)];
+    (window as { __mpLoadingPhrase?: string }).__mpLoadingPhrase = chosen;
+    return chosen;
+  }
+  return LOADING_PHRASES[0];
+}
+
 function applyDocumentTheme(mode: ThemeMode) {
   const prefersDark =
     typeof window !== "undefined" &&
@@ -32,6 +61,7 @@ export function App() {
   const [localTheme, setLocalTheme] = useState<ThemeMode>("light");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [loadingPhrase] = useState<string>(() => getInitialLoadingPhrase());
   const [socialBusy, setSocialBusy] = useState(false);
   const [netBusy, setNetBusy] = useState(false);
   const [newGroupSignal, setNewGroupSignal] = useState(0);
@@ -101,8 +131,11 @@ export function App() {
 
   if (!snapshot || !transport) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-[var(--mp-canvas)] text-[var(--mp-ink)]">
+      <div className="flex h-full w-full flex-col items-center justify-center gap-[18px] bg-[var(--mp-canvas)] p-6 text-[var(--mp-ink)]">
         <MagicPlusLogo animated size={52} />
+        <p className="max-w-[420px] text-center text-[12.5px] leading-relaxed text-[var(--mp-muted)]">
+          {loadingPhrase}
+        </p>
       </div>
     );
   }
