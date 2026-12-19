@@ -193,7 +193,7 @@ export function ChatView({
   return (
     <div className="flex h-full w-full overflow-hidden">
       {/* Colonne des conversations */}
-      <section className="flex w-[268px] shrink-0 flex-col border-r border-[var(--mp-hairline)] bg-[var(--mp-rail)]">
+      <section className="flex w-[268px] shrink-0 flex-col border-r border-[var(--mp-hairline)] bg-transparent">
         <div className="flex items-center justify-between px-3.5 pb-2 pt-4">
           <h1 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
             Discussions
@@ -229,7 +229,7 @@ export function ChatView({
 
         <div className="px-3 pb-3">
           <SearchField value={filter} onChange={setFilter} aria-label="Filtrer les discussions">
-            <SearchField.Group className="h-8 rounded-lg bg-[var(--mp-canvas)]">
+            <SearchField.Group className="h-8 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-rail)]">
               <SearchField.SearchIcon />
               <SearchField.Input placeholder="Rechercher…" className="text-[13px]" />
               <SearchField.ClearButton />
@@ -584,7 +584,7 @@ export function ChatView({
 
               {/* Panneau latéral membres */}
               {showMembers && active.kind === "group" && (
-                <aside className="mp-scroll w-[220px] shrink-0 overflow-y-auto border-l border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-3">
+                <aside className="mp-scroll w-[220px] shrink-0 overflow-y-auto border-l border-[var(--mp-hairline)] bg-transparent p-3">
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-[12.5px] font-semibold text-[var(--mp-ink)]">
                       Membres ({active.members.length})

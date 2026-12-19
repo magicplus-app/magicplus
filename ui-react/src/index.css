@@ -6,99 +6,99 @@
   [data-theme="light"],
   .light {
     color-scheme: light;
-    --mp-frame: #ededeb;
-    --mp-canvas: #ffffff;
-    --mp-rail: #f7f7f5;
-    --mp-rail-hover: #efefec;
-    --mp-rail-active: #e5e5e0;
-    --mp-hairline: #e2e2de;
-    --mp-ink: #18181b;
-    --mp-muted: #66666d;
-    --mp-signal: #1a6df2;
-    --mp-signal-soft: #ecf3ff;
-    --mp-lan: #15803d;
-    --mp-lan-soft: #edf8f1;
-    --mp-discord: #5865f2;
+    --mp-frame: #fafafa;
+    --mp-canvas: #fafafa;
+    --mp-rail: #f2f3f5;
+    --mp-rail-hover: #e8eaee;
+    --mp-rail-active: #dfe2e7;
+    --mp-hairline: #e3e5ea;
+    --mp-ink: #16181d;
+    --mp-muted: #656a76;
+    --mp-signal: #2f66cc;
+    --mp-signal-soft: #eef3fc;
+    --mp-lan: #1f7a4a;
+    --mp-lan-soft: #edf6f1;
+    --mp-discord: #5662dc;
 
     /* Jetons sémantiques HeroUI v3 : rayons modérés */
     --radius: 0.375rem;
     --field-radius: 0.5rem;
-    --background: #ffffff;
-    --foreground: #18181b;
+    --background: #fafafa;
+    --foreground: #16181d;
     --surface: #ffffff;
-    --surface-secondary: #f7f7f5;
-    --muted: #66666d;
-    --border: #dfdfd9;
-    --accent: #1a6df2;
+    --surface-secondary: #f3f4f6;
+    --muted: #656a76;
+    --border: #dde0e6;
+    --accent: #2f66cc;
     --accent-foreground: #ffffff;
-    --success: #15803d;
+    --success: #1f7a4a;
     --success-foreground: #ffffff;
-    --default: #f0f0ec;
-    --default-foreground: #18181b;
+    --default: #eceef2;
+    --default-foreground: #16181d;
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
     /* Surface des boutons tactiles */
-    --mp-btn-outline-bg: linear-gradient(180deg, #ffffff 0%, #f6f6f3 100%);
-    --mp-btn-outline-hover: linear-gradient(180deg, #ffffff 0%, #eeeeea 100%);
-    --mp-btn-outline-active: linear-gradient(180deg, #ecece8 0%, #f3f3f0 100%);
-    --mp-btn-outline-border: #d7d7d1;
-    --mp-btn-outline-border-hover: #c5c5bd;
-    --mp-btn-outline-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(0, 0, 0, 0.05);
-    --mp-btn-outline-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 1), 0 2px 4px rgba(0, 0, 0, 0.07);
-    --mp-btn-outline-shadow-active: inset 0 1.5px 2px rgba(0, 0, 0, 0.09);
-    --mp-btn-secondary-bg: linear-gradient(180deg, #f5f5f2 0%, #eaeae5 100%);
-    --mp-btn-secondary-hover: linear-gradient(180deg, #fafaf7 0%, #e4e4de 100%);
-    --mp-btn-secondary-active: linear-gradient(180deg, #e2e2dc 0%, #ecece7 100%);
-    --mp-btn-secondary-border: #d8d8d2;
-    --mp-dock-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.03);
+    --mp-btn-outline-bg: linear-gradient(180deg, #ffffff 0%, #f5f6f8 100%);
+    --mp-btn-outline-hover: linear-gradient(180deg, #ffffff 0%, #eceef2 100%);
+    --mp-btn-outline-active: linear-gradient(180deg, #e9ebef 0%, #f1f2f5 100%);
+    --mp-btn-outline-border: #d5d9e0;
+    --mp-btn-outline-border-hover: #c1c6d0;
+    --mp-btn-outline-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --mp-btn-outline-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 1), 0 2px 4px rgba(15, 23, 42, 0.06);
+    --mp-btn-outline-shadow-active: inset 0 1.5px 2px rgba(15, 23, 42, 0.08);
+    --mp-btn-secondary-bg: linear-gradient(180deg, #f3f4f7 0%, #e7e9ee 100%);
+    --mp-btn-secondary-hover: linear-gradient(180deg, #f8f9fb 0%, #e0e3e9 100%);
+    --mp-btn-secondary-active: linear-gradient(180deg, #dfe2e8 0%, #e9ebef 100%);
+    --mp-btn-secondary-border: #d6dae1;
+    --mp-dock-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.03);
   }
 
   [data-theme="dark"],
   .dark {
     color-scheme: dark;
-    --mp-frame: #09090b;
-    --mp-canvas: #121215;
-    --mp-rail: #17171b;
-    --mp-rail-hover: #212127;
-    --mp-rail-active: #2a2a32;
-    --mp-hairline: #27272e;
-    --mp-ink: #f4f4f6;
-    --mp-muted: #9898a3;
-    --mp-signal: #3888ff;
-    --mp-signal-soft: #18233b;
-    --mp-lan: #3fb950;
-    --mp-lan-soft: #13251a;
-    --mp-discord: #5865f2;
+    --mp-frame: #0e0f12;
+    --mp-canvas: #0e0f12;
+    --mp-rail: #141519;
+    --mp-rail-hover: #1c1e24;
+    --mp-rail-active: #23262e;
+    --mp-hairline: #22242c;
+    --mp-ink: #ededf0;
+    --mp-muted: #8a8d98;
+    --mp-signal: #4b82e6;
+    --mp-signal-soft: #172033;
+    --mp-lan: #3ca367;
+    --mp-lan-soft: #122219;
+    --mp-discord: #5662dc;
 
     --radius: 0.375rem;
     --field-radius: 0.5rem;
-    --background: #121215;
-    --foreground: #f4f4f6;
-    --surface: #17171b;
-    --surface-secondary: #1e1e24;
-    --muted: #9898a3;
-    --border: #2c2c34;
-    --accent: #2478f7;
+    --background: #0e0f12;
+    --foreground: #ededf0;
+    --surface: #141519;
+    --surface-secondary: #191b20;
+    --muted: #8a8d98;
+    --border: #252730;
+    --accent: #3d72d6;
     --accent-foreground: #ffffff;
-    --accent-soft-foreground: #93baff;
-    --success: #3fb950;
-    --success-foreground: #071b0c;
-    --default: #222228;
-    --default-foreground: #f4f4f6;
+    --accent-soft-foreground: #9cb9f0;
+    --success: #3ca367;
+    --success-foreground: #07190e;
+    --default: #1d1f26;
+    --default-foreground: #ededf0;
 
-    --mp-btn-outline-bg: linear-gradient(180deg, #23232a 0%, #1b1b21 100%);
-    --mp-btn-outline-hover: linear-gradient(180deg, #2c2c35 0%, #22222a 100%);
-    --mp-btn-outline-active: linear-gradient(180deg, #19191f 0%, #202027 100%);
-    --mp-btn-outline-border: #32323c;
-    --mp-btn-outline-border-hover: #454552;
-    --mp-btn-outline-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.25);
-    --mp-btn-outline-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 2px 6px rgba(0, 0, 0, 0.32);
-    --mp-btn-outline-shadow-active: inset 0 1.5px 2.5px rgba(0, 0, 0, 0.38);
-    --mp-btn-secondary-bg: linear-gradient(180deg, #27272f 0%, #1f1f26 100%);
-    --mp-btn-secondary-hover: linear-gradient(180deg, #31313b 0%, #26262f 100%);
-    --mp-btn-secondary-active: linear-gradient(180deg, #1c1c23 0%, #24242c 100%);
-    --mp-btn-secondary-border: #34343e;
-    --mp-dock-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.24);
+    --mp-btn-outline-bg: linear-gradient(180deg, #1d1f26 0%, #17181e 100%);
+    --mp-btn-outline-hover: linear-gradient(180deg, #242730 0%, #1c1e25 100%);
+    --mp-btn-outline-active: linear-gradient(180deg, #15161b 0%, #1a1c22 100%);
+    --mp-btn-outline-border: #2a2d36;
+    --mp-btn-outline-border-hover: #3a3e4a;
+    --mp-btn-outline-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.22);
+    --mp-btn-outline-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.28);
+    --mp-btn-outline-shadow-active: inset 0 1.5px 2.5px rgba(0, 0, 0, 0.34);
+    --mp-btn-secondary-bg: linear-gradient(180deg, #21232b 0%, #1a1c22 100%);
+    --mp-btn-secondary-hover: linear-gradient(180deg, #282b34 0%, #20222a 100%);
+    --mp-btn-secondary-active: linear-gradient(180deg, #17181e 0%, #1e2027 100%);
+    --mp-btn-secondary-border: #2d303a;
+    --mp-dock-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.18);
   }
 
   html,
@@ -146,13 +146,13 @@
 
 .button--primary,
 .mp-btn-primary {
-  background: linear-gradient(180deg, #358bff 0%, #1466ed 100%) !important;
-  border: 1px solid #0e4fc2 !important;
+  background: linear-gradient(180deg, #4f83e3 0%, #3468cb 100%) !important;
+  border: 1px solid #2a57ad !important;
   color: #ffffff !important;
   border-radius: 8px !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    0 1px 2px rgba(0, 0, 0, 0.18) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 1px 2px rgba(0, 0, 0, 0.16) !important;
   transition:
     background 120ms ease,
     border-color 120ms ease,
@@ -163,20 +163,20 @@
 .button--primary:hover:not(:disabled):not([aria-disabled="true"]),
 .button--primary[data-hovered="true"]:not(:disabled):not([aria-disabled="true"]),
 .mp-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #4796ff 0%, #1e71fb 100%) !important;
-  border-color: #0c48b0 !important;
+  background: linear-gradient(180deg, #5c8ee8 0%, #3c72d8 100%) !important;
+  border-color: #254e9c !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.38),
-    0 2px 6px rgba(20, 102, 237, 0.3) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 2px 6px rgba(52, 104, 203, 0.24) !important;
 }
 
 .button--primary:active:not(:disabled):not([aria-disabled="true"]),
 .button--primary[data-pressed="true"]:not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]),
 .mp-btn-primary:active:not(:disabled) {
-  background: linear-gradient(180deg, #135dd4 0%, #1869ea 100%) !important;
-  border-color: #0b419e !important;
+  background: linear-gradient(180deg, #2d5db8 0%, #3567c9 100%) !important;
+  border-color: #22468d !important;
   box-shadow:
-    inset 0 2px 3px rgba(0, 0, 0, 0.28),
+    inset 0 2px 3px rgba(0, 0, 0, 0.26),
     0 0 0 rgba(0, 0, 0, 0) !important;
   transform: translateY(1px) !important;
 }
@@ -226,43 +226,43 @@
 }
 
 .button--danger {
-  background: linear-gradient(180deg, #f25565 0%, #d42f43 100%) !important;
-  border: 1px solid #b52234 !important;
+  background: linear-gradient(180deg, #dc4f5c 0%, #bd3442 100%) !important;
+  border: 1px solid #992632 !important;
   color: #ffffff !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
     0 1px 2px rgba(0, 0, 0, 0.16) !important;
 }
 
 .button--danger:hover:not(:disabled):not([aria-disabled="true"]),
 .button--danger[data-hovered="true"]:not(:disabled):not([aria-disabled="true"]) {
-  background: linear-gradient(180deg, #f76574 0%, #df384c 100%) !important;
+  background: linear-gradient(180deg, #e55c69 0%, #c83d4b 100%) !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    0 2px 6px rgba(212, 47, 67, 0.32) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 2px 6px rgba(189, 52, 66, 0.26) !important;
 }
 
 .button--danger:active:not(:disabled):not([aria-disabled="true"]),
 .button--danger[data-pressed="true"]:not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) {
-  background: linear-gradient(180deg, #c7283b 0%, #da3448 100%) !important;
-  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.28) !important;
+  background: linear-gradient(180deg, #ae2d3a 0%, #c13745 100%) !important;
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.26) !important;
   transform: translateY(1px) !important;
 }
 
 .button--danger-soft {
-  border: 1px solid color-mix(in srgb, #e11d48 26%, transparent) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid color-mix(in srgb, #cf3f52 24%, transparent) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
 }
 
 .button--danger-soft:hover:not(:disabled):not([aria-disabled="true"]),
 .button--danger-soft[data-hovered="true"]:not(:disabled):not([aria-disabled="true"]) {
-  border-color: color-mix(in srgb, #e11d48 44%, transparent) !important;
-  background-color: color-mix(in srgb, #e11d48 16%, transparent) !important;
+  border-color: color-mix(in srgb, #cf3f52 40%, transparent) !important;
+  background-color: color-mix(in srgb, #cf3f52 14%, transparent) !important;
 }
 
 .button--danger-soft:active:not(:disabled):not([aria-disabled="true"]),
 .button--danger-soft[data-pressed="true"]:not([aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) {
-  background-color: color-mix(in srgb, #e11d48 22%, transparent) !important;
+  background-color: color-mix(in srgb, #cf3f52 20%, transparent) !important;
   box-shadow: inset 0 1.5px 2px rgba(0, 0, 0, 0.16) !important;
 }
 
@@ -282,26 +282,26 @@
 }
 
 .mp-btn-discord {
-  background: linear-gradient(180deg, #6b76fb 0%, #505ce8 100%) !important;
-  border: 1px solid #3f4bc9 !important;
+  background: linear-gradient(180deg, #6470eb 0%, #4c58db 100%) !important;
+  border: 1px solid #3c47ba !important;
   color: #ffffff !important;
   border-radius: 8px !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.3),
-    0 1px 2px rgba(0, 0, 0, 0.2) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 1px 2px rgba(0, 0, 0, 0.18) !important;
 }
 
 .mp-btn-discord:hover:not(:disabled):not([aria-disabled="true"]) {
-  background: linear-gradient(180deg, #7a84ff 0%, #5965f2 100%) !important;
-  border-color: #3641b8 !important;
+  background: linear-gradient(180deg, #717cf0 0%, #5561e3 100%) !important;
+  border-color: #343ea8 !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.36),
-    0 2px 6px rgba(88, 101, 242, 0.34) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 2px 6px rgba(76, 88, 219, 0.26) !important;
 }
 
 .mp-btn-discord:active:not(:disabled):not([aria-disabled="true"]) {
-  background: linear-gradient(180deg, #4752d4 0%, #525fe8 100%) !important;
-  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.28) !important;
+  background: linear-gradient(180deg, #434ec7 0%, #4d59da 100%) !important;
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.26) !important;
   transform: translateY(1px) !important;
 }
 

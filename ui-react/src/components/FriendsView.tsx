@@ -500,7 +500,7 @@ export function FriendsView({
         </div>
 
         {/* Panneau latéral droit façon Discord ("En ligne") */}
-        <aside className="mp-scroll hidden w-[290px] shrink-0 overflow-y-auto border-l border-[var(--mp-hairline)] bg-[var(--mp-rail)]/35 p-4 lg:flex lg:flex-col xl:w-[320px]">
+        <aside className="mp-scroll hidden w-[290px] shrink-0 overflow-y-auto border-l border-[var(--mp-hairline)] bg-transparent p-4 lg:flex lg:flex-col xl:w-[320px]">
           <h2 className="text-[15.5px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
             En ligne
           </h2>

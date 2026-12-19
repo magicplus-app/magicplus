@@ -101,10 +101,10 @@ export function AppShell({
       : "Connexion…";
 
   return (
-    <div className="flex h-full w-full gap-2.5 overflow-hidden bg-[var(--mp-frame)] p-2.5 text-[var(--mp-ink)]">
-      {/* Rail latéral décollé des bords et repliable */}
+    <div className="flex h-full w-full overflow-hidden bg-[var(--mp-canvas)] text-[var(--mp-ink)]">
+      {/* Rail latéral gauche seul encadré et décollé des bords */}
       <aside
-        className={`flex shrink-0 flex-col justify-between rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] py-2.5 shadow-[var(--mp-dock-shadow)] transition-[width] duration-200 ease-out ${
+        className={`my-2.5 ml-2.5 flex shrink-0 flex-col justify-between rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-rail)] py-2.5 shadow-[var(--mp-dock-shadow)] transition-[width] duration-200 ease-out ${
           collapsed ? "w-[58px] px-2" : "w-[216px] px-2.5"
         }`}
       >
@@ -319,8 +319,8 @@ export function AppShell({
         </div>
       </aside>
 
-      {/* Contenu principal en panneau flottant harmonieux */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] shadow-[var(--mp-dock-shadow)]">
+      {/* Contenu principal directement sur le canvas, sans conteneur ni contour */}
+      <main className="ml-2 flex min-w-0 flex-1 flex-col overflow-hidden">
         {children}
       </main>
     </div>
