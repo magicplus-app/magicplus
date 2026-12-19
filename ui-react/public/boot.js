@@ -18,6 +18,35 @@
   ];
   var chosen = phrases[Math.floor(Math.random() * phrases.length)];
   window.__mpLoadingPhrase = chosen;
+  window.__mpBootStart = Date.now();
+
+  var saved = null;
+  try {
+    saved = localStorage.getItem("mp-theme");
+  } catch (e) {}
+  var prefersDark =
+    !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches;
+  var dark = saved === "dark" ? true : saved === "light" ? false : saved === "system" ? prefersDark : true;
+  var root = document.documentElement;
+  root.classList.toggle("dark", dark);
+  root.classList.toggle("light", !dark);
+  root.setAttribute("data-theme", dark ? "dark" : "light");
+
   var el = document.getElementById("mp-boot-phrase");
   if (el) el.textContent = chosen;
+
+  var show = function () {
+    try {
+      if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === "function") {
+        window.__TAURI_INTERNALS__.invoke("show_main_window", { dark: dark });
+      }
+    } catch (e) {}
+  };
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(function () {
+      requestAnimationFrame(show);
+    });
+  } else {
+    show();
+  }
 })();

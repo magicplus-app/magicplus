@@ -18,6 +18,8 @@
         "minWidth": 780,
         "minHeight": 520,
         "center": true,
+        "visible": false,
+        "backgroundColor": "#0b0b0b",
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-direct-composition --autoplay-policy=no-user-gesture-required"
       }
     ],

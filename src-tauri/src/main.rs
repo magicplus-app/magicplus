@@ -5,8 +5,27 @@ mod commands;
 mod windows_fix;
 
 use magicplus_core::{Config, Engine};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{Emitter, Manager};
+
+static WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn show_main_window(window: tauri::WebviewWindow, dark: Option<bool>) {
+    if let Some(is_dark) = dark {
+        let color = if is_dark {
+            tauri::window::Color(11, 11, 11, 255)
+        } else {
+            tauri::window::Color(249, 249, 249, 255)
+        };
+        let _ = window.set_background_color(Some(color));
+    }
+    if !WINDOW_SHOWN.swap(true, Ordering::SeqCst) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
 
 fn main() {
     let engine = Engine::start(Config::for_app()).expect("démarrage du moteur MagicPlus");
@@ -29,14 +48,21 @@ fn main() {
             });
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_background_color(Some(tauri::window::Color(11, 11, 11, 255)));
-                let _ = window.show();
-                let _ = window.set_focus();
+                let fallback_win = window.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1200));
+                    if !WINDOW_SHOWN.swap(true, Ordering::SeqCst) {
+                        let _ = fallback_win.show();
+                        let _ = fallback_win.set_focus();
+                    }
+                });
             }
             #[cfg(target_os = "windows")]
             windows_fix::install(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            show_main_window,
             commands::get_snapshot,
             commands::login_discord,
             commands::logout_account,

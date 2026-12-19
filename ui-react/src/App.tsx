@@ -39,6 +39,18 @@ function getInitialLoadingPhrase(): string {
   return LOADING_PHRASES[0];
 }
 
+function getInitialTheme(): ThemeMode {
+  if (typeof window !== "undefined") {
+    try {
+      const saved = localStorage.getItem("mp-theme");
+      if (saved === "light" || saved === "dark" || saved === "system") return saved;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return "dark";
+}
+
 function applyDocumentTheme(mode: ThemeMode) {
   const prefersDark =
     typeof window !== "undefined" &&
@@ -48,6 +60,11 @@ function applyDocumentTheme(mode: ThemeMode) {
   root.classList.toggle("dark", dark);
   root.classList.toggle("light", !dark);
   root.setAttribute("data-theme", dark ? "dark" : "light");
+  try {
+    localStorage.setItem("mp-theme", mode);
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function App() {
@@ -57,10 +74,12 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [localTheme, setLocalTheme] = useState<ThemeMode>("light");
+  const [localTheme, setLocalTheme] = useState<ThemeMode>(() => getInitialTheme());
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [loadingPhrase] = useState<string>(() => getInitialLoadingPhrase());
+  const [minSplashDone, setMinSplashDone] = useState(false);
+  const [splashGone, setSplashGone] = useState(false);
   const [socialBusy, setSocialBusy] = useState(false);
   const [netBusy, setNetBusy] = useState(false);
   const [newGroupSignal, setNewGroupSignal] = useState(0);
@@ -110,6 +129,26 @@ export function App() {
   }, [reload]);
 
   useEffect(() => {
+    const bootStart =
+      typeof window !== "undefined"
+        ? (window as { __mpBootStart?: number }).__mpBootStart ?? Date.now()
+        : Date.now();
+    const minMs = 1700;
+    const wait = Math.max(0, minMs - (Date.now() - bootStart));
+    const timer = window.setTimeout(() => setMinSplashDone(true), wait);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const appReady = Boolean(snapshot && transport);
+  const showSplash = !appReady || !minSplashDone;
+
+  useEffect(() => {
+    if (showSplash) return;
+    const timer = window.setTimeout(() => setSplashGone(true), 320);
+    return () => window.clearTimeout(timer);
+  }, [showSplash]);
+
+  useEffect(() => {
     applyDocumentTheme(localTheme);
   }, [localTheme]);
 
@@ -128,15 +167,23 @@ export function App() {
     };
   }, [transport, activeConvId]);
 
-  if (!snapshot || !transport) {
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-[18px] bg-[var(--mp-canvas)] p-6 text-[var(--mp-ink)]">
+  const renderSplash = () =>
+    splashGone ? null : (
+      <div
+        aria-label="Chargement de MagicPlus"
+        className={`fixed inset-0 z-[100] flex h-full w-full flex-col items-center justify-center gap-[18px] bg-[var(--mp-canvas)] p-6 text-[var(--mp-ink)] transition-opacity duration-300 ${
+          showSplash ? "opacity-100" : "pointer-events-none opacity-0"
+        }`}
+      >
         <MagicPlusLogo animated size={52} />
         <p className="max-w-[420px] text-center text-[12.5px] leading-relaxed text-[var(--mp-muted)]">
           {loadingPhrase}
         </p>
       </div>
     );
+
+  if (!snapshot || !transport) {
+    return renderSplash();
   }
 
   const handleLogin = async () => {
@@ -154,14 +201,17 @@ export function App() {
 
   if (!snapshot.account) {
     return (
-      <LoginView
-        relay={snapshot.relay}
-        busy={authBusy}
-        error={authError}
-        runtime={snapshot.runtime}
-        onLogin={() => void handleLogin()}
-        onRetry={() => void transport.refreshNetwork().then(() => reload(transport, null))}
-      />
+      <>
+        <LoginView
+          relay={snapshot.relay}
+          busy={authBusy}
+          error={authError}
+          runtime={snapshot.runtime}
+          onLogin={() => void handleLogin()}
+          onRetry={() => void transport.refreshNetwork().then(() => reload(transport, null))}
+        />
+        {renderSplash()}
+      </>
     );
   }
 
@@ -176,6 +226,7 @@ export function App() {
   };
 
   return (
+    <>
     <AppShell
       page={page}
       onNavigate={setPage}
@@ -393,5 +444,7 @@ export function App() {
         </div>
       )}
     </AppShell>
+    {renderSplash()}
+    </>
   );
 }

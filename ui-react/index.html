@@ -21,13 +21,11 @@
         background: #0b0b0b;
         color: #e0e0e0;
       }
-      @media (prefers-color-scheme: light) {
-        html,
-        body,
-        #root {
-          background: #f9f9f9;
-          color: #171717;
-        }
+      html.light,
+      html.light body,
+      html.light #root {
+        background: #f9f9f9;
+        color: #171717;
       }
       .mp-boot-splash {
         display: flex;
@@ -49,10 +47,8 @@
         line-height: 1.5;
         color: #8a8a8a;
       }
-      @media (prefers-color-scheme: light) {
-        .mp-boot-phrase {
-          color: #666666;
-        }
+      html.light .mp-boot-phrase {
+        color: #666666;
       }
       @keyframes mp-boot-trace {
         0% {
