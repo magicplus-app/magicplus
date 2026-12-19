@@ -34,12 +34,12 @@ function AssetSlotCard({
   count: number;
 }) {
   return (
-    <div className="flex flex-col justify-between gap-2 rounded-[10px] border border-dashed border-[var(--border-tertiary)] bg-[var(--mp-canvas)]/55 p-3.5">
+    <div className="flex flex-col justify-between gap-2.5 rounded-[10px] border border-dashed border-[var(--border-tertiary)] bg-[var(--surface)]/80 p-3.5">
       <div>
         <p className="text-[13px] font-medium text-[var(--mp-ink)]">{title}</p>
         <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--mp-muted)]">{description}</p>
       </div>
-      <span className="w-fit rounded-[6px] border border-[var(--border-secondary)] bg-[var(--mp-rail)] px-2 py-0.5 text-[11px] font-medium text-[var(--mp-muted)]">
+      <span className="w-fit rounded-[6px] border border-[var(--border-secondary)] bg-[var(--surface-secondary)] px-2 py-0.5 text-[11px] font-medium text-[var(--mp-muted)]">
         {count > 0 ? `${count} disponible${count > 1 ? "s" : ""}` : "Aucun élément pour l'instant"}
       </span>
     </div>
@@ -165,35 +165,33 @@ export function ProfileEditorModal({
 
   return (
     <Modal isOpen={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <Modal.Backdrop>
-        <Modal.Container size="cover" className="max-w-[920px] p-4">
-          <Modal.Dialog className="flex max-h-[86vh] w-full flex-col overflow-hidden rounded-[14px] border border-[var(--border-tertiary)] bg-[var(--overlay)] p-0 shadow-[var(--overlay-shadow)]">
-            {/* En-tête */}
-            <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[var(--mp-hairline)] px-6 py-4">
-              <div>
-                <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
-                  Modifier le profil
-                </h2>
-                <p className="mt-0.5 text-[12.5px] text-[var(--mp-muted)]">
-                  Synchronisé avec votre compte sur le serveur MagicPlus.
-                </p>
-              </div>
-              <Button
-                size="sm"
-                isIconOnly
-                variant="ghost"
+      <Modal.Backdrop className="bg-black/65 backdrop-blur-[2px]">
+        <Modal.Container
+          placement="center"
+          size="lg"
+          className="mp-profile-editor-container p-4"
+        >
+          <Modal.Dialog className="mp-profile-editor-dialog flex flex-col overflow-hidden border border-[var(--border-tertiary)] bg-[var(--mp-canvas)] shadow-[var(--overlay-shadow)]">
+            {/* En-tête compact */}
+            <header className="flex h-[54px] shrink-0 items-center justify-between border-b border-[var(--separator-secondary)] bg-[var(--mp-rail)] px-5">
+              <h2 className="text-[15.5px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+                Modifier le profil
+              </h2>
+              <button
+                type="button"
                 aria-label="Fermer"
-                onPress={onClose}
+                onClick={onClose}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--mp-muted)] transition-colors hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
               >
                 <X size={16} />
-              </Button>
-            </div>
+              </button>
+            </header>
 
-            {/* Corps 2 colonnes : éditeur à gauche + aperçu en direct à droite */}
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-              {/* Colonne gauche : contrôles */}
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-b border-[var(--mp-hairline)] md:border-b-0 md:border-r">
-                <div className="shrink-0 border-b border-[var(--mp-hairline)] px-6 py-3">
+            {/* Corps 2 colonnes compact : éditeur à gauche, aperçu fixe à droite */}
+            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+              {/* Colonne gauche */}
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col border-b border-[var(--separator-secondary)] md:border-b-0 md:border-r">
+                <div className="shrink-0 border-b border-[var(--separator-secondary)] px-5 py-2.5">
                   <Tabs
                     className="w-fit"
                     selectedKey={tab}
@@ -218,9 +216,9 @@ export function ProfileEditorModal({
                   </Tabs>
                 </div>
 
-                <div className="mp-scroll flex-1 overflow-y-auto px-6 py-5">
+                <div className="mp-scroll h-[430px] overflow-y-auto px-5 py-4">
                   {tab === "identity" && (
-                    <div key="identity" className="mp-tab-fade space-y-5">
+                    <div key="identity" className="mp-tab-fade space-y-4">
                       <div className="space-y-1.5">
                         <label
                           htmlFor="mp-prof-name"
@@ -252,7 +250,7 @@ export function ProfileEditorModal({
                                 key={s}
                                 type="button"
                                 onClick={() => setPronouns(s)}
-                                className="rounded-[6px] border border-[var(--border-secondary)] px-2 py-0.5 text-[11px] text-[var(--mp-muted)] transition-colors hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+                                className="cursor-pointer rounded-[6px] border border-[var(--border-secondary)] px-2 py-0.5 text-[11px] text-[var(--mp-muted)] transition-colors hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
                               >
                                 {s}
                               </button>
@@ -286,7 +284,7 @@ export function ProfileEditorModal({
                           value={customStatus}
                           onChange={(e) => setCustomStatus(e.target.value)}
                           maxLength={80}
-                          placeholder="Ex. En ligne sur MagicPlus…"
+                          placeholder="Ex. Disponible pour discuter"
                           className="w-full"
                         />
                       </div>
@@ -315,7 +313,7 @@ export function ProfileEditorModal({
                       </div>
 
                       {memberSince && (
-                        <div className="flex items-center justify-between border-t border-[var(--mp-hairline)] pt-4">
+                        <div className="flex items-center justify-between border-t border-[var(--separator-secondary)] pt-3">
                           <span className="text-[12.5px] text-[var(--mp-muted)]">
                             Membre depuis
                           </span>
@@ -328,12 +326,12 @@ export function ProfileEditorModal({
                   )}
 
                   {tab === "appearance" && (
-                    <div key="appearance" className="mp-tab-fade space-y-6">
+                    <div key="appearance" className="mp-tab-fade space-y-5">
                       {/* Avatar */}
-                      <div className="space-y-2">
+                      <div className="space-y-1.5">
                         <p className="text-[12.5px] font-medium text-[var(--mp-ink)]">Avatar</p>
                         <p className="text-[12px] text-[var(--mp-muted)]">
-                          PNG, JPEG, GIF ou WebP (6 Mo maximum), envoyé sur le serveur.
+                          PNG, JPEG, GIF ou WebP (6 Mo max), enregistré sur le serveur.
                         </p>
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <Button
@@ -360,10 +358,10 @@ export function ProfileEditorModal({
                       </div>
 
                       {/* Bannière */}
-                      <div className="space-y-2 border-t border-[var(--mp-hairline)] pt-5">
+                      <div className="space-y-1.5 border-t border-[var(--separator-secondary)] pt-4">
                         <p className="text-[12.5px] font-medium text-[var(--mp-ink)]">Bannière</p>
                         <p className="text-[12px] text-[var(--mp-muted)]">
-                          Format recommandé 5:2 (PNG, JPEG, GIF ou WebP, 6 Mo maximum).
+                          Format recommandé 5:2 (PNG, JPEG, GIF ou WebP, 6 Mo max).
                         </p>
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <Button
@@ -390,7 +388,7 @@ export function ProfileEditorModal({
                       </div>
 
                       {/* Style du pseudonyme */}
-                      <div className="space-y-3 border-t border-[var(--mp-hairline)] pt-5">
+                      <div className="space-y-2.5 border-t border-[var(--separator-secondary)] pt-4">
                         <p className="text-[12.5px] font-medium text-[var(--mp-ink)]">
                           Style du pseudonyme
                         </p>
@@ -402,14 +400,14 @@ export function ProfileEditorModal({
                                 key={f.id}
                                 type="button"
                                 onClick={() => setNameFont(f.id)}
-                                className={`flex flex-col items-start rounded-[8px] border px-3 py-2.5 text-left transition-colors ${
+                                className={`flex cursor-pointer flex-col items-start rounded-[8px] border px-3 py-2 text-left transition-colors ${
                                   selected
                                     ? "border-[var(--mp-signal)] bg-[var(--mp-rail-active)] text-[var(--mp-ink)]"
-                                    : "border-[var(--border-secondary)] bg-[var(--mp-canvas)]/50 text-[var(--mp-muted)] hover:border-[var(--border-tertiary)] hover:text-[var(--mp-ink)]"
+                                    : "border-[var(--border-secondary)] bg-[var(--surface)] text-[var(--mp-muted)] hover:border-[var(--border-tertiary)] hover:text-[var(--mp-ink)]"
                                 }`}
                               >
                                 <span
-                                  className="truncate text-[14.5px] font-semibold text-[var(--mp-ink)]"
+                                  className="truncate text-[14px] font-semibold text-[var(--mp-ink)]"
                                   style={{
                                     fontFamily: f.fontFamily,
                                     letterSpacing: f.letterSpacing,
@@ -423,14 +421,14 @@ export function ProfileEditorModal({
                           })}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
                           {NAME_COLOR_PRESETS.map((hex) => (
                             <button
                               key={hex}
                               type="button"
                               aria-label={`Couleur du nom ${hex}`}
                               onClick={() => setNameColor(hex)}
-                              className={`h-6 w-6 rounded-full border transition-transform hover:scale-105 ${
+                              className={`h-6 w-6 cursor-pointer rounded-full border transition-transform hover:scale-105 ${
                                 nameColor?.toLowerCase() === hex.toLowerCase()
                                   ? "border-[var(--mp-ink)] ring-2 ring-[var(--mp-signal)]/50"
                                   : "border-[var(--border-tertiary)]"
@@ -451,7 +449,7 @@ export function ProfileEditorModal({
                             <button
                               type="button"
                               onClick={() => setNameColor(null)}
-                              className="text-[11.5px] text-[var(--mp-muted)] underline-offset-2 hover:text-[var(--mp-ink)] hover:underline"
+                              className="cursor-pointer text-[11.5px] text-[var(--mp-muted)] underline-offset-2 hover:text-[var(--mp-ink)] hover:underline"
                             >
                               Par défaut
                             </button>
@@ -460,7 +458,7 @@ export function ProfileEditorModal({
                       </div>
 
                       {/* Thème de la carte */}
-                      <div className="space-y-3 border-t border-[var(--mp-hairline)] pt-5">
+                      <div className="space-y-2.5 border-t border-[var(--separator-secondary)] pt-4">
                         <div className="flex items-center justify-between">
                           <p className="text-[12.5px] font-medium text-[var(--mp-ink)]">
                             Thème du profil
@@ -471,7 +469,7 @@ export function ProfileEditorModal({
                               setThemePrimary("#1d1d1d");
                               setThemeAccent("#121212");
                             }}
-                            className="text-[11.5px] text-[var(--mp-muted)] underline-offset-2 hover:text-[var(--mp-ink)] hover:underline"
+                            className="cursor-pointer text-[11.5px] text-[var(--mp-muted)] underline-offset-2 hover:text-[var(--mp-ink)] hover:underline"
                           >
                             Réinitialiser
                           </button>
@@ -490,7 +488,7 @@ export function ProfileEditorModal({
                                   setThemePrimary(preset.primary);
                                   setThemeAccent(preset.accent);
                                 }}
-                                className={`flex flex-col items-center gap-1.5 rounded-[8px] border p-2 transition-colors ${
+                                className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-[8px] border p-1.5 transition-colors ${
                                   selected
                                     ? "border-[var(--mp-signal)] bg-[var(--mp-rail-active)]"
                                     : "border-[var(--border-secondary)] hover:border-[var(--border-tertiary)]"
@@ -510,7 +508,7 @@ export function ProfileEditorModal({
                           })}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-4 pt-1">
+                        <div className="flex flex-wrap items-center gap-4 pt-0.5">
                           <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-[var(--mp-muted)]">
                             <input
                               type="color"
@@ -518,7 +516,7 @@ export function ProfileEditorModal({
                               onChange={(e) => setThemePrimary(e.target.value)}
                               className="h-6 w-8 cursor-pointer rounded border border-[var(--border-secondary)] bg-transparent p-0"
                             />
-                            Couleur principale
+                            Principale
                           </label>
                           <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-[var(--mp-muted)]">
                             <input
@@ -527,7 +525,7 @@ export function ProfileEditorModal({
                               onChange={(e) => setThemeAccent(e.target.value)}
                               className="h-6 w-8 cursor-pointer rounded border border-[var(--border-secondary)] bg-transparent p-0"
                             />
-                            Couleur secondaire
+                            Secondaire
                           </label>
                         </div>
                       </div>
@@ -537,8 +535,8 @@ export function ProfileEditorModal({
                   {tab === "effects" && (
                     <div key="effects" className="mp-tab-fade space-y-4">
                       <p className="text-[12.5px] leading-relaxed text-[var(--mp-muted)]">
-                        Les emplacements sont prêts et déjà reliés au serveur. Dès que vos visuels
-                        seront ajoutés, ils apparaîtront automatiquement ici.
+                        Les emplacements sont prêts côté serveur. Dès que vos visuels seront
+                        ajoutés, ils apparaîtront ici.
                       </p>
                       <div className="grid gap-3 sm:grid-cols-2">
                         <AssetSlotCard
@@ -548,12 +546,12 @@ export function ProfileEditorModal({
                         />
                         <AssetSlotCard
                           title="Décoration d'avatar"
-                          description="Ornement fixe ou animé affiché autour de votre photo de profil."
+                          description="Ornement fixe ou animé autour de votre photo de profil."
                           count={AVATAR_DECORATION_OPTIONS.length}
                         />
                         <AssetSlotCard
                           title="Effet de profil"
-                          description="Animation de fond légère affichée à l'ouverture de votre carte."
+                          description="Animation de fond légère à l'ouverture de votre carte."
                           count={PROFILE_EFFECT_OPTIONS.length}
                         />
                         <AssetSlotCard
@@ -567,10 +565,10 @@ export function ProfileEditorModal({
                 </div>
               </div>
 
-              {/* Colonne droite : aperçu en direct */}
-              <div className="flex w-full shrink-0 flex-col items-center justify-center bg-[var(--mp-canvas)]/55 p-6 md:w-[324px]">
-                <p className="mb-3 self-start text-[11.5px] font-medium text-[var(--mp-muted)]">
-                  Aperçu
+              {/* Colonne droite : aperçu aligné en haut sur fond distinct */}
+              <div className="flex w-full shrink-0 flex-col bg-[var(--mp-rail)] p-5 md:w-[320px]">
+                <p className="mb-3 text-[12px] font-medium text-[var(--mp-muted)]">
+                  Aperçu en direct
                 </p>
                 <ProfileCard
                   account={account}
@@ -583,8 +581,8 @@ export function ProfileEditorModal({
               </div>
             </div>
 
-            {/* Barre d'action inférieure */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--mp-hairline)] bg-[var(--mp-rail)]/65 px-6 py-3.5">
+            {/* Barre inférieure compacte */}
+            <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--separator-secondary)] bg-[var(--mp-rail)] px-5 py-3">
               <p className="min-w-0 truncate text-[12px] text-[var(--mp-danger-ink)]">
                 {error}
               </p>
@@ -602,7 +600,7 @@ export function ProfileEditorModal({
                   Enregistrer
                 </Button>
               </div>
-            </div>
+            </footer>
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>

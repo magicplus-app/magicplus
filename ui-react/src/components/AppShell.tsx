@@ -355,7 +355,7 @@ export function AppShell({
                   </Button>
 
                   {/* Actions directement sur la carte (sans encadré imbriqué) */}
-                  <div className="mt-3 border-t border-[var(--mp-hairline)] pt-2">
+                  <div className="mt-3 border-t border-[var(--separator-secondary)] pt-2">
                     {/* Ligne statut : clic pour ouvrir/fermer le sous-menu latéral façon Discord */}
                     <div className="relative">
                       <button
@@ -420,7 +420,7 @@ export function AppShell({
                       )}
                     </div>
 
-                    <div className="my-1 border-t border-[var(--mp-hairline)]" />
+                    <div className="my-1 border-t border-[var(--separator-secondary)]" />
 
                     {onCopyHandle && (
                       <button
