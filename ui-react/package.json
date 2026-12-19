@@ -17,7 +17,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "@iconify-json/solar": "^1.2.18",
+    "@iconify-json/gravity-ui": "^1.2.16",
     "@tailwindcss/vite": "^4.1.17",
     "@tauri-apps/cli": "^2.9.0",
     "@types/react": "^19.2.0",
