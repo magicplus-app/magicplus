@@ -228,13 +228,7 @@ component PeerCard inherits Card {
                 overflow: elide;
             }
             Text {
-                text: (root.peer.device-name != root.peer.name ? root.peer.device-name + "  ·  " : "") + root.peer.platform + (root.peer.address != "" ? "  ·  " + root.peer.address : "") + (root.peer.alias != "" && root.peer.pseudo != "" ? "  ·  pseudo « " + root.peer.pseudo + " »" : "");
-                color: Theme.subtle;
-                font-size: 12px;
-                overflow: elide;
-            }
-            Text {
-                text: "Empreinte  " + root.peer.fingerprint;
+                text: (root.peer.device-name != root.peer.name ? root.peer.device-name + "  ·  " : "") + root.peer.platform + (root.peer.alias != "" && root.peer.pseudo != "" ? "  ·  @" + root.peer.pseudo : "");
                 color: Theme.subtle;
                 font-size: 12px;
                 overflow: elide;
@@ -245,8 +239,8 @@ component PeerCard inherits Card {
             horizontal-stretch: 0;
             alignment: center;
             Pill {
-                text: root.peer.key-changed ? "Clé modifiée" : root.peer.trusted ? (root.peer.online ? "Associé · en ligne" : "Associé · hors ligne") : root.peer.wants-pairing ? "Demande d'association" : root.peer.online ? "Détecté" : "Détecté · hors ligne";
-                tint: root.peer.key-changed ? Theme.danger : root.peer.trusted ? (root.peer.online ? Theme.success : Theme.neutral) : root.peer.wants-pairing ? Theme.warning : root.peer.online ? Theme.accent : Theme.neutral;
+                text: root.peer.key-changed ? "Clé modifiée" : root.peer.online ? "LAN direct" : root.peer.wants-pairing ? "Demande reçue" : root.peer.trusted ? "Via serveur" : "Hors ligne";
+                tint: root.peer.key-changed ? Theme.danger : root.peer.online ? Theme.success : root.peer.wants-pairing ? Theme.warning : root.peer.trusted ? Theme.accent : Theme.neutral;
             }
         }
 
@@ -484,12 +478,126 @@ component ThemePicker inherits Rectangle {
     }
 }
 
-// Ami (compte) ou demande d'ami, pour la carte Compte.
+// Ami (compte) ou demande d'ami, pour l'ancien affichage.
 export struct AccountFriendItem {
     username: string,
     devices: string,
     // « friend », « sent » ou « received ».
     state: string,
+}
+
+// Utilisateur ou ami dans la page dédiée « Amis ».
+export struct SocialUserItem {
+    id: string,
+    username: string,
+    display-name: string,
+    initials: string,
+    online: bool,
+    direct-lan: bool,
+    device-count: int,
+    // « none », « friend », « sent » ou « received ».
+    relation: string,
+}
+
+component SocialUserCard inherits Card {
+    in property <SocialUserItem> user;
+    callback message(string);
+    callback add(string);
+    callback answer(string, bool);
+    callback remove(string);
+
+    HorizontalLayout {
+        spacing: 14px;
+
+        VerticalLayout {
+            alignment: center;
+            Avatar {
+                size: 40px;
+                initials: root.user.initials;
+                tint: root.user.direct-lan ? Theme.success : root.user.online ? Theme.accent : Theme.neutral;
+                show-presence: root.user.relation == "friend";
+                presence: root.user.online ? 1 : 0;
+                ring: Theme.card;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.user.display-name;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: "@" + root.user.username + (root.user.relation == "received" ? "  ·  Demande reçue" : root.user.relation == "sent" ? "  ·  Demande envoyée" : root.user.device-count > 0 ? "  ·  " + root.user.device-count + (root.user.device-count > 1 ? " appareils" : " appareil") : "");
+                color: Theme.subtle;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+
+        if root.user.relation == "friend": VerticalLayout {
+            alignment: center;
+            Pill {
+                text: root.user.direct-lan ? "LAN direct" : root.user.online ? "En ligne" : "Hors ligne";
+                tint: root.user.direct-lan ? Theme.success : root.user.online ? Theme.accent : Theme.neutral;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            if root.user.relation == "friend": HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: "Message";
+                    primary: true;
+                    clicked => {
+                        root.message(root.user.id);
+                    }
+                }
+                Button {
+                    text: "Retirer";
+                    clicked => {
+                        root.remove(root.user.id);
+                    }
+                }
+            }
+            if root.user.relation == "received": HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: "Refuser";
+                    clicked => {
+                        root.answer(root.user.id, false);
+                    }
+                }
+                Button {
+                    text: "Accepter";
+                    primary: true;
+                    clicked => {
+                        root.answer(root.user.id, true);
+                    }
+                }
+            }
+            if root.user.relation == "sent": Button {
+                text: "Annuler";
+                clicked => {
+                    root.answer(root.user.id, false);
+                }
+            }
+            if root.user.relation == "none": Button {
+                text: "Ajouter";
+                primary: true;
+                clicked => {
+                    root.add(root.user.username);
+                }
+            }
+        }
+    }
 }
 
 export component AppWindow inherits Window {
@@ -614,8 +722,32 @@ export component AppWindow inherits Window {
     in property <int> firewall-state;
     in property <string> firewall-error;
 
+    // ---- état social unifié (amis, recherche, MP, groupes) & accélération réseau auto
+    in property <bool> account-is-discord;
+    in property <bool> relay-connected;
+    in property <int> direct-lan-count;
+    in property <string> network-summary;
+    in property <int> social-incoming-count;
+    in property <[SocialUserItem]> social-friends;
+    in property <[SocialUserItem]> social-online-friends;
+    in property <[SocialUserItem]> social-incoming;
+    in property <[SocialUserItem]> social-outgoing;
+    in property <[SocialUserItem]> social-search-results;
+    in-out property <string> social-search-input;
+    in-out property <int> social-tab: 0;
+    in property <bool> social-busy;
+    in-out property <string> social-error;
+    in-out property <bool> show-advanced-net: false;
+    callback social-search();
+    callback social-add(string);
+    callback social-answer(string, bool);
+    callback social-remove(string);
+    callback social-chat(string);
+    callback social-new-group();
+    callback refresh-network();
+
     // ---- état de l'interface
-    in-out property <int> page: 0;
+    in-out property <int> page: 4;
     in-out property <string> local-text;
     in-out property <string> name-edit;
     in-out property <string> pseudo-edit;
@@ -718,23 +850,22 @@ export component AppWindow inherits Window {
                         }
                         VerticalLayout {
                             alignment: center;
+                            spacing: 1px;
                             Text {
                                 text: "MagicPlus";
                                 color: Theme.text;
                                 font-size: 16px;
                                 font-weight: 700;
                             }
+                            Text {
+                                text: root.direct-lan-count > 0 ? "LAN direct actif" : root.relay-connected ? "Serveur sécurisé" : "Connexion…";
+                                color: root.direct-lan-count > 0 ? Theme.success : root.relay-connected ? Theme.accent : Theme.subtle;
+                                font-size: 11px;
+                                font-weight: 600;
+                            }
                         }
                     }
 
-                    NavItem {
-                        icon: @image-url("icons/laptop.svg");
-                        label: "Appareils";
-                        selected: root.page == 0;
-                        clicked => {
-                            root.page = 0;
-                        }
-                    }
                     NavItem {
                         icon: @image-url("icons/chat.svg");
                         label: "Discussions";
@@ -745,11 +876,20 @@ export component AppWindow inherits Window {
                         }
                     }
                     NavItem {
-                        icon: @image-url("icons/clipboard.svg");
-                        label: "Presse-papiers";
-                        selected: root.page == 1;
+                        icon: @image-url("icons/people.svg");
+                        label: "Amis";
+                        selected: root.page == 5;
+                        badge: root.social-incoming-count;
                         clicked => {
-                            root.page = 1;
+                            root.page = 5;
+                        }
+                    }
+                    NavItem {
+                        icon: @image-url("icons/wifi.svg");
+                        label: "Réseau & Appareils";
+                        selected: root.page == 0;
+                        clicked => {
+                            root.page = 0;
                         }
                     }
                     NavItem {
@@ -758,6 +898,14 @@ export component AppWindow inherits Window {
                         selected: root.page == 2;
                         clicked => {
                             root.page = 2;
+                        }
+                    }
+                    NavItem {
+                        icon: @image-url("icons/clipboard.svg");
+                        label: "Presse-papiers";
+                        selected: root.page == 1;
+                        clicked => {
+                            root.page = 1;
                         }
                     }
 
@@ -900,17 +1048,64 @@ export component AppWindow inherits Window {
                         max-width: 900px;
                         alignment: start;
 
-                        // ======== Appareils
+                        // ======== Réseau & Appareils (accélération automatique)
                         if root.page == 0: VerticalLayout {
-                            spacing: 12px;
-                            Text {
-                                text: "Appareils";
-                                color: Theme.text;
-                                font-size: 28px;
-                                font-weight: 600;
+                            spacing: 14px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+                                    Text {
+                                        text: "Réseau & Appareils";
+                                        color: Theme.text;
+                                        font-size: 26px;
+                                        font-weight: 700;
+                                    }
+                                    Subtle {
+                                        text: "La détection et l'accélération locale se mettent à jour automatiquement dès que votre réseau change.";
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: "Actualiser";
+                                        clicked => {
+                                            root.refresh-network();
+                                        }
+                                    }
+                                }
                             }
-                            Subtle {
-                                text: "Les appareils qui exécutent MagicPlus sur le même réseau Wi-Fi ou Ethernet apparaissent ici automatiquement, sans Internet.";
+
+                            Card {
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    IconBubble {
+                                        icon: @image-url("icons/wifi.svg");
+                                        tint: root.direct-lan-count > 0 ? Theme.success : root.relay-connected ? Theme.accent : Theme.warning;
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 3px;
+                                        Text {
+                                            text: root.direct-lan-count > 0 ? "Accélération locale active (" + root.direct-lan-count + ")" : root.relay-connected ? "Accélération locale automatique prête" : "Reconnexion au serveur en cours…";
+                                            color: Theme.text;
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                        }
+                                        Subtle {
+                                            text: root.network-summary;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Pill {
+                                            text: root.direct-lan-count > 0 ? "LAN direct" : root.relay-connected ? "Chiffré · Auto" : "Hors ligne";
+                                            tint: root.direct-lan-count > 0 ? Theme.success : root.relay-connected ? Theme.accent : Theme.warning;
+                                        }
+                                    }
+                                }
                             }
 
                             Card {
@@ -923,6 +1118,7 @@ export component AppWindow inherits Window {
                                     VerticalLayout {
                                         alignment: center;
                                         spacing: 2px;
+                                        horizontal-stretch: 1;
                                         Text {
                                             text: root.device-name + "  (cet appareil)";
                                             color: Theme.text;
@@ -931,7 +1127,7 @@ export component AppWindow inherits Window {
                                             overflow: elide;
                                         }
                                         Text {
-                                            text: root.device-platform + "  ·  Empreinte  " + root.device-fingerprint;
+                                            text: root.device-platform + "  ·  Chiffrement de bout en bout actif";
                                             color: Theme.subtle;
                                             font-size: 12px;
                                             overflow: elide;
@@ -941,7 +1137,7 @@ export component AppWindow inherits Window {
                             }
 
                             SectionTitle {
-                                text: "À proximité (" + root.peers.length + ")";
+                                text: "Appareils détectés (" + root.peers.length + ")";
                             }
 
                             for warning in root.version-warnings: Card {
@@ -1056,20 +1252,20 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 14px;
                                     IconBubble {
-                                        icon: @image-url("icons/wifi.svg");
+                                        icon: @image-url("icons/laptop.svg");
                                         tint: Theme.neutral;
                                     }
                                     VerticalLayout {
                                         alignment: center;
                                         spacing: 4px;
                                         Text {
-                                            text: "Aucun appareil MagicPlus détecté";
+                                            text: "Aucun autre appareil en vue pour l'instant";
                                             color: Theme.text;
                                             font-size: 14px;
                                             font-weight: 600;
                                         }
                                         Subtle {
-                                            text: "Ouvrez MagicPlus sur l'autre machine, branchée au même réseau privé. Sous Windows, autorisez MagicPlus dans le pare-feu (réseaux privés et publics) quand Windows le demande.";
+                                            text: "Vos amis et vos autres appareils restent joignables via le serveur chiffré et passent en connexion directe automatiquement dès qu'ils partagent un réseau.";
                                         }
                                     }
                                 }
@@ -1097,12 +1293,22 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            Card {
+                            HorizontalLayout {
+                                alignment: start;
+                                Button {
+                                    text: root.show-advanced-net ? "Masquer les options réseau avancées" : "Options réseau avancées";
+                                    clicked => {
+                                        root.show-advanced-net = !root.show-advanced-net;
+                                    }
+                                }
+                            }
+
+                            if root.show-advanced-net: Card {
                                 SectionTitle {
-                                    text: "Connexion par adresse IP";
+                                    text: "Connexion directe manuelle (optionnelle)";
                                 }
                                 Subtle {
-                                    text: "Si l'autre appareil n'apparaît pas tout seul (réseau d'entreprise ou d'école, Wi-Fi invité, autre sous-réseau), saisissez son adresse IP : MagicPlus l'appellera directement. Il suffit de le faire sur une des deux machines, à condition que le pare-feu de chacune laisse passer MagicPlus.";
+                                    text: "Normalement inutile : MagicPlus échange les adresses locales automatiquement avec vos amis. À utiliser uniquement en cas de réseau très restreint.";
                                 }
                                 Text {
                                     text: root.own-addresses;
@@ -1151,6 +1357,310 @@ export component AppWindow inherits Window {
                                         clicked => {
                                             root.remove-address(item.address);
                                         }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ======== Amis (recherche, demandes, MP et groupes)
+                        if root.page == 5: VerticalLayout {
+                            spacing: 14px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+                                    Text {
+                                        text: "Amis";
+                                        color: Theme.text;
+                                        font-size: 26px;
+                                        font-weight: 700;
+                                    }
+                                    Subtle {
+                                        text: "Ajoutez des amis pour envoyer des messages privés et créer des groupes chiffrés.";
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: "Nouveau groupe";
+                                        primary: true;
+                                        clicked => {
+                                            root.social-new-group();
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Barre d'onglets
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for tab-label[ti] in ["Tous (" + root.social-friends.length + ")", "En ligne (" + root.social-online-friends.length + ")", "En attente (" + (root.social-incoming.length + root.social-outgoing.length) + ")", "Ajouter un ami"]: Rectangle {
+                                    height: 34px;
+                                    border-radius: 8px;
+                                    background: root.social-tab == ti ? Theme.nav-selected : tab-touch.has-hover ? Theme.nav-hover : transparent;
+                                    border-width: root.social-tab == ti ? 1px : 0px;
+                                    border-color: Theme.card-border;
+                                    width: tab-txt.preferred-width + 26px;
+                                    tab-txt := Text {
+                                        text: tab-label;
+                                        color: root.social-tab == ti ? Theme.text : Theme.subtle;
+                                        font-size: 13px;
+                                        font-weight: root.social-tab == ti ? 600 : 500;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        width: parent.width;
+                                        height: parent.height;
+                                    }
+                                    tab-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.social-tab = ti;
+                                            if ti == 3 && root.social-search-results.length == 0 {
+                                                root.social-search();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.social-error != "": Card {
+                                Text {
+                                    text: root.social-error;
+                                    color: Theme.danger;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // Onglet Ajouter un ami
+                            if root.social-tab == 3: VerticalLayout {
+                                spacing: 12px;
+                                Card {
+                                    SectionTitle {
+                                        text: "Rechercher un utilisateur";
+                                    }
+                                    Subtle {
+                                        text: "Tapez un pseudo ou un nom affiché pour envoyer une demande d'ami.";
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        LineEdit {
+                                            text <=> root.social-search-input;
+                                            placeholder-text: "Pseudo ou nom affiché…";
+                                            horizontal-stretch: 1;
+                                            enabled: !root.social-busy;
+                                            accepted => {
+                                                root.social-search();
+                                            }
+                                        }
+                                        Button {
+                                            text: root.social-busy ? "Recherche…" : "Rechercher";
+                                            primary: true;
+                                            enabled: !root.social-busy;
+                                            clicked => {
+                                                root.social-search();
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.social-search-results.length == 0 && !root.social-busy: Card {
+                                    HorizontalLayout {
+                                        spacing: 14px;
+                                        IconBubble {
+                                            icon: @image-url("icons/person-add.svg");
+                                            tint: Theme.neutral;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text {
+                                                text: "Aucun utilisateur trouvé";
+                                                color: Theme.text;
+                                                font-size: 14px;
+                                                font-weight: 600;
+                                            }
+                                            Subtle {
+                                                text: "Vérifiez l'orthographe du pseudo ou demandez à votre ami de se connecter à MagicPlus.";
+                                            }
+                                        }
+                                    }
+                                }
+                                for u in root.social-search-results: SocialUserCard {
+                                    user: u;
+                                    add(target) => {
+                                        root.social-add(target);
+                                    }
+                                    answer(id, ok) => {
+                                        root.social-answer(id, ok);
+                                    }
+                                    message(id) => {
+                                        root.social-chat(id);
+                                    }
+                                    remove(id) => {
+                                        root.social-remove(id);
+                                    }
+                                }
+                            }
+
+                            // Onglet En attente
+                            if root.social-tab == 2: VerticalLayout {
+                                spacing: 12px;
+                                if root.social-incoming.length > 0: SectionTitle {
+                                    text: "Demandes reçues (" + root.social-incoming.length + ")";
+                                }
+                                for u in root.social-incoming: SocialUserCard {
+                                    user: u;
+                                    answer(id, ok) => {
+                                        root.social-answer(id, ok);
+                                    }
+                                    message(id) => {
+                                        root.social-chat(id);
+                                    }
+                                }
+                                if root.social-outgoing.length > 0: SectionTitle {
+                                    text: "Demandes envoyées (" + root.social-outgoing.length + ")";
+                                }
+                                for u in root.social-outgoing: SocialUserCard {
+                                    user: u;
+                                    answer(id, ok) => {
+                                        root.social-answer(id, ok);
+                                    }
+                                }
+                                if root.social-incoming.length == 0 && root.social-outgoing.length == 0: Card {
+                                    HorizontalLayout {
+                                        spacing: 14px;
+                                        IconBubble {
+                                            icon: @image-url("icons/person-add.svg");
+                                            tint: Theme.neutral;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text {
+                                                text: "Aucune demande en attente";
+                                                color: Theme.text;
+                                                font-size: 14px;
+                                                font-weight: 600;
+                                            }
+                                            Subtle {
+                                                text: "Les demandes d'ami reçues et envoyées apparaîtront ici.";
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Onglet Tous les amis
+                            if root.social-tab == 0: VerticalLayout {
+                                spacing: 10px;
+                                if root.social-incoming.length > 0: Card {
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        IconBubble {
+                                            icon: @image-url("icons/person-add.svg");
+                                            tint: Theme.accent;
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            Text {
+                                                text: root.social-incoming.length + (root.social-incoming.length > 1 ? " demandes d'ami reçues" : " demande d'ami reçue");
+                                                color: Theme.text;
+                                                font-size: 14px;
+                                                font-weight: 600;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Button {
+                                                text: "Voir";
+                                                primary: true;
+                                                clicked => {
+                                                    root.social-tab = 2;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.social-friends.length == 0: Card {
+                                    HorizontalLayout {
+                                        spacing: 14px;
+                                        IconBubble {
+                                            icon: @image-url("icons/people.svg");
+                                            tint: Theme.accent;
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: "Votre liste d'amis est vide";
+                                                color: Theme.text;
+                                                font-size: 14px;
+                                                font-weight: 600;
+                                            }
+                                            Subtle {
+                                                text: "Recherchez vos proches par pseudo pour démarrer une discussion privée ou créer un groupe.";
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Button {
+                                                text: "Ajouter un ami";
+                                                primary: true;
+                                                clicked => {
+                                                    root.social-tab = 3;
+                                                    root.social-search();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                for u in root.social-friends: SocialUserCard {
+                                    user: u;
+                                    message(id) => {
+                                        root.social-chat(id);
+                                    }
+                                    remove(id) => {
+                                        root.social-remove(id);
+                                    }
+                                }
+                            }
+
+                            // Onglet En ligne
+                            if root.social-tab == 1: VerticalLayout {
+                                spacing: 10px;
+                                if root.social-online-friends.length == 0: Card {
+                                    HorizontalLayout {
+                                        spacing: 14px;
+                                        IconBubble {
+                                            icon: @image-url("icons/people.svg");
+                                            tint: Theme.neutral;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text {
+                                                text: "Aucun ami en ligne actuellement";
+                                                color: Theme.text;
+                                                font-size: 14px;
+                                                font-weight: 600;
+                                            }
+                                            Subtle {
+                                                text: "Vous pouvez quand même leur envoyer un message : ils le recevront dès leur connexion.";
+                                            }
+                                        }
+                                    }
+                                }
+                                for u in root.social-online-friends: SocialUserCard {
+                                    user: u;
+                                    message(id) => {
+                                        root.social-chat(id);
+                                    }
+                                    remove(id) => {
+                                        root.social-remove(id);
                                     }
                                 }
                             }
@@ -1426,7 +1936,7 @@ export component AppWindow inherits Window {
                                         padding: 12px;
                                         spacing: 8px;
                                         Text {
-                                            text: "Votre clé de secours — notez-la et gardez-la en lieu sûr. Elle ne sera plus affichée.";
+                                            text: "Votre clé de secours : notez-la et gardez-la en lieu sûr. Elle ne sera plus affichée.";
                                             color: Theme.text;
                                             font-weight: 600;
                                             wrap: word-wrap;
@@ -1465,14 +1975,14 @@ export component AppWindow inherits Window {
                                 }
 
                                 if !root.account-available: Text {
-                                    text: "Les comptes ont besoin du relais sur Internet, qui n'est pas encore configuré.";
+                                    text: "Le serveur MagicPlus n'est pas configuré sur cet appareil.";
                                     color: Theme.subtle;
                                     wrap: word-wrap;
                                 }
 
                                 // Connecté.
                                 if root.account-available && root.account-logged: VerticalLayout {
-                                    spacing: 8px;
+                                    spacing: 10px;
                                     Text {
                                         text: "Connecté en tant que « " + root.account-name + " »";
                                         color: Theme.text;
@@ -1480,11 +1990,12 @@ export component AppWindow inherits Window {
                                         font-weight: 600;
                                     }
                                     Text {
-                                        text: "Appareils du compte : " + root.account-devices;
+                                        text: "Appareils liés : " + root.account-devices;
                                         color: Theme.subtle;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
-                                    HorizontalLayout {
+                                    if !root.account-is-discord: HorizontalLayout {
                                         spacing: 8px;
                                         LineEdit {
                                             input-type: password;
@@ -1508,75 +2019,15 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
-                                    // Amis par pseudo.
-                                    Text {
-                                        text: "Amis";
-                                        color: Theme.text;
-                                        font-weight: 600;
-                                    }
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        LineEdit {
-                                            text <=> root.account-friend-input;
-                                            placeholder-text: "Pseudo de l'ami";
-                                            horizontal-stretch: 1;
-                                            enabled: !root.account-busy;
-                                            accepted => {
-                                                root.account-add-friend();
-                                            }
-                                        }
-                                        Button {
-                                            text: "Ajouter";
-                                            enabled: !root.account-busy && root.account-friend-input != "";
-                                            clicked => {
-                                                root.account-add-friend();
-                                            }
-                                        }
-                                    }
-                                    if root.account-friends.length == 0: Text {
-                                        text: "Pas encore d'ami : ajoutez quelqu'un par son pseudo.";
-                                        color: Theme.subtle;
-                                        font-size: 12px;
-                                    }
-                                    for friend in root.account-friends: HorizontalLayout {
-                                        spacing: 8px;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            horizontal-stretch: 1;
-                                            Text {
-                                                text: friend.username;
-                                                color: Theme.text;
-                                                font-weight: 600;
-                                            }
-                                            Text {
-                                                text: friend.state == "received" ? "veut devenir votre ami" : friend.state == "sent" ? "demande envoyée, en attente" : friend.devices;
-                                                color: friend.state == "received" ? Theme.accent : Theme.subtle;
-                                                font-size: 12px;
-                                                overflow: elide;
-                                            }
-                                        }
-                                        if friend.state == "friend": Button {
-                                            text: "Discuter";
-                                            clicked => {
-                                                root.account-chat(friend.username);
-                                            }
-                                        }
-                                        if friend.state == "received": Button {
-                                            text: "Accepter";
-                                            primary: true;
-                                            clicked => {
-                                                root.account-answer-friend(friend.username, true);
-                                            }
-                                        }
-                                        if friend.state == "received": Button {
-                                            text: "Refuser";
-                                            clicked => {
-                                                root.account-answer-friend(friend.username, false);
-                                            }
-                                        }
-                                    }
                                     HorizontalLayout {
                                         alignment: start;
+                                        spacing: 8px;
+                                        Button {
+                                            text: "Gérer mes amis";
+                                            clicked => {
+                                                root.page = 5;
+                                            }
+                                        }
                                         Button {
                                             text: "Déconnecter cet appareil";
                                             enabled: !root.account-busy;
@@ -2101,7 +2552,7 @@ export component AppWindow inherits Window {
                                     wrap: word-wrap;
                                 }
                                 CheckBox {
-                                    text: "Chercher automatiquement les nouvelles versions (seul usage d'Internet)";
+                                    text: "Chercher automatiquement les nouvelles versions";
                                     checked <=> root.update-auto;
                                     toggled => {
                                         root.update-auto-changed(self.checked);
@@ -2144,7 +2595,10 @@ export component AppWindow inherits Window {
                                     text: "À propos";
                                 }
                                 Subtle {
-                                    text: "MagicPlus " + root.version + "  ·  Aucun serveur, aucun compte : tout reste sur votre réseau local. Découverte UDP 45454, transferts TCP 45455.";
+                                    text: "MagicPlus " + root.version + "  ·  Chiffrement de bout en bout  ·  Accélération locale automatique  ·  Serveur sécurisé.";
+                                }
+                                Subtle {
+                                    text: "Empreinte de cet appareil : " + root.device-fingerprint;
                                 }
                             }
                         }
@@ -2166,7 +2620,7 @@ export component AppWindow inherits Window {
             }
             Text {
                 x: 16px;
-                width: parent.width - 240px;
+                width: parent.width - 280px;
                 height: parent.height;
                 text: root.status;
                 color: Theme.subtle;
@@ -2174,15 +2628,27 @@ export component AppWindow inherits Window {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            Text {
-                x: parent.width - 220px;
-                width: 204px;
+            HorizontalLayout {
+                x: parent.width - 250px;
+                width: 234px;
                 height: parent.height;
-                text: root.paired-count + " appareil(s) associé(s)";
-                color: Theme.subtle;
-                font-size: 12px;
-                horizontal-alignment: right;
-                vertical-alignment: center;
+                alignment: end;
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: root.direct-lan-count > 0 ? Theme.success : root.relay-connected ? Theme.accent : Theme.warning;
+                    }
+                }
+                Text {
+                    text: root.direct-lan-count > 0 ? "LAN direct (" + root.direct-lan-count + ")" : root.relay-connected ? "Serveur chiffré" : "Connexion…";
+                    color: Theme.subtle;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
             }
         }
     }
@@ -2565,7 +3031,7 @@ export component AppWindow inherits Window {
                         font-weight: 700;
                     }
                     Text {
-                        text: root.account-recovery != "" ? "Sauvegardez votre clé de secours" : root.account-mode == 1 ? "Récupérer votre compte" : "Connexion requise pour accéder à l'application";
+                        text: root.account-recovery != "" ? "Sauvegardez votre clé de secours" : root.account-mode == 1 ? "Récupérer votre compte" : "Messagerie privée, groupes et fichiers chiffrés";
                         color: Theme.subtle;
                         font-size: 12px;
                     }

@@ -1,0 +1,117 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+@layer base {
+  :root,
+  [data-theme="light"],
+  .light {
+    color-scheme: light;
+    --mp-canvas: #ffffff;
+    --mp-rail: #f7f7f5;
+    --mp-rail-hover: #efefec;
+    --mp-rail-active: #e7e7e3;
+    --mp-hairline: #e7e7e4;
+    --mp-ink: #18181b;
+    --mp-muted: #6b6b70;
+    --mp-signal: #1f5eff;
+    --mp-signal-soft: #eef3ff;
+    --mp-lan: #15803d;
+    --mp-lan-soft: #eef8f1;
+    --mp-discord: #5865f2;
+
+    /* Alignement des jetons sémantiques HeroUI v3 */
+    --background: #ffffff;
+    --foreground: #18181b;
+    --surface: #ffffff;
+    --surface-secondary: #f7f7f5;
+    --muted: #6b6b70;
+    --border: #e7e7e4;
+    --accent: #1f5eff;
+    --accent-foreground: #ffffff;
+    --success: #15803d;
+    --success-foreground: #ffffff;
+    --default: #f0f0ed;
+    --default-foreground: #18181b;
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+
+  [data-theme="dark"],
+  .dark {
+    color-scheme: dark;
+    --mp-canvas: #111113;
+    --mp-rail: #17171a;
+    --mp-rail-hover: #212126;
+    --mp-rail-active: #2a2a30;
+    --mp-hairline: #27272b;
+    --mp-ink: #f4f4f5;
+    --mp-muted: #9a9aa1;
+    --mp-signal: #3b82f6;
+    --mp-signal-soft: #1a243d;
+    --mp-lan: #3fb950;
+    --mp-lan-soft: #13251a;
+    --mp-discord: #5865f2;
+
+    --background: #111113;
+    --foreground: #f4f4f5;
+    --surface: #17171a;
+    --surface-secondary: #1e1e22;
+    --muted: #9a9aa1;
+    --border: #27272b;
+    --accent: #2563eb;
+    --accent-foreground: #ffffff;
+    --accent-soft-foreground: #93b4ff;
+    --success: #3fb950;
+    --success-foreground: #071b0c;
+    --default: #222226;
+    --default-foreground: #f4f4f5;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--mp-canvas);
+    color: var(--mp-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--mp-signal) 22%, transparent);
+  }
+}
+
+/* Barres de défilement fines et calmes */
+.mp-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mp-hairline) transparent;
+}
+.mp-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.mp-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.mp-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--mp-hairline);
+  border-radius: 9999px;
+}
+.mp-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--mp-muted);
+}
+
+/* Respect des préférences de réduction de mouvement */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

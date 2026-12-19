@@ -1,5 +1,12 @@
 # Compilation
 /target/
+/relais/target/
+/src-tauri/target/
+/ui-react/node_modules/
+/ui-react/dist/
+# Outils locaux d'agent
+/.agents/
+/skills-lock.json
 # macOS
 .DS_Store
 ._*

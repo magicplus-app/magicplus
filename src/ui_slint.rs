@@ -114,13 +114,6 @@ fn refresh(ui: &AppWindow, snapshot: &Snapshot, first: bool) {
     ));
     ui.set_update_has_page(!snapshot.update.latest.is_empty());
     ui.set_update_pending(update_pending(&snapshot.update));
-    let direct: Vec<ChoiceItem> = snapshot
-        .peers
-        .iter()
-        .filter(|peer| peer.trusted)
-        .map(|peer| ChoiceItem { id: peer.id.clone().into(), name: peer.name.clone().into(), checked: false })
-        .collect();
-    ui.global::<ChatData>().set_direct_choices(ModelRc::new(VecModel::from(direct)));
     let mut own = if snapshot.local_addresses.is_empty() {
         "Adresse de cet appareil : aucune (Wi-Fi ou Ethernet déconnecté ?)".to_string()
     } else {
@@ -203,24 +196,43 @@ fn refresh_my_profile(ui: &AppWindow, engine: &Engine, first: bool) {
     }
 }
 
-/// Carte « Compte » : état du compte et du relais.
+/// Carte « Compte », état réseau et page « Amis ».
 fn refresh_account(ui: &AppWindow, engine: &Engine) {
     let (url, connected, error) = engine.relay_status();
+    let lan_count = engine.direct_lan_count();
+    ui.set_relay_connected(connected);
+    ui.set_direct_lan_count(lan_count as i32);
     let relay = match (&url, connected) {
-        (None, _) => "Relais : non configuré".to_string(),
-        (Some(url), true) => format!("Relais : connecté ({})", url.trim_start_matches("https://")),
-        (Some(_), false) if error.is_empty() => "Relais : connexion…".to_string(),
-        (Some(_), false) => format!("Relais injoignable : {error}"),
+        (None, _) => "Serveur : non configuré".to_string(),
+        (Some(url), true) => format!("Serveur connecté ({})", url.trim_start_matches("https://")),
+        (Some(_), false) if error.is_empty() => "Connexion au serveur…".to_string(),
+        (Some(_), false) => format!("Serveur injoignable : {error}"),
     };
     ui.set_account_relay(relay.into());
     ui.set_account_available(url.is_some());
+    let summary = if lan_count > 0 {
+        format!(
+            "{lan_count} appareil{} en connexion directe rapide (LAN). Bascule automatique en cas de changement de réseau.",
+            if lan_count > 1 { "s" } else { "" }
+        )
+    } else if connected {
+        "Serveur sécurisé connecté. Dès qu'un ami ou un autre appareil partage votre réseau, l'accélération locale s'active seule.".to_string()
+    } else {
+        "Recherche automatique du serveur sécurisé et des appareils sur le réseau local…".to_string()
+    };
+    ui.set_network_summary(summary.into());
+
     match engine.account() {
         Some(account) => {
             ui.set_account_logged(true);
+            ui.set_account_is_discord(account.is_discord);
             ui.set_account_name(account.username.into());
             ui.set_account_devices(if account.devices.is_empty() { "cet appareil".to_string() } else { account.devices.join(", ") }.into());
         }
-        None => ui.set_account_logged(false),
+        None => {
+            ui.set_account_logged(false);
+            ui.set_account_is_discord(false);
+        }
     }
     let friends: Vec<AccountFriendItem> = engine
         .account_friends()
@@ -228,6 +240,76 @@ fn refresh_account(ui: &AppWindow, engine: &Engine) {
         .map(|f| AccountFriendItem { username: f.username.into(), devices: f.devices.join(", ").into(), state: f.state.into() })
         .collect();
     ui.set_account_friends(ModelRc::new(VecModel::from(friends)));
+
+    let social = engine.social_snapshot();
+    let lan_ids = engine.direct_lan_peer_ids();
+    let to_item = |u: &magicplus_core::SocialUserView, relation: &str| {
+        let direct_lan = u.devices.iter().any(|d| lan_ids.contains(&d.id));
+        SocialUserItem {
+            id: u.id.clone().into(),
+            username: u.username.clone().into(),
+            display_name: u.label().to_string().into(),
+            initials: u.initials().into(),
+            online: u.online || direct_lan,
+            direct_lan,
+            device_count: u.devices.len() as i32,
+            relation: relation.into(),
+        }
+    };
+    let all_friends: Vec<SocialUserItem> = social.friends.iter().map(|u| to_item(u, "friend")).collect();
+    let online_friends: Vec<SocialUserItem> = all_friends.iter().filter(|u| u.online).cloned().collect();
+    let incoming: Vec<SocialUserItem> = social.incoming.iter().map(|u| to_item(u, "received")).collect();
+    let outgoing: Vec<SocialUserItem> = social.outgoing.iter().map(|u| to_item(u, "sent")).collect();
+    let search_items: Vec<SocialUserItem> = social
+        .search
+        .iter()
+        .map(|u| {
+            let rel = if u.relation.is_empty() { "none" } else { u.relation.as_str() };
+            to_item(u, rel)
+        })
+        .collect();
+    ui.set_social_incoming_count(incoming.len() as i32);
+    ui.set_social_friends(ModelRc::new(VecModel::from(all_friends)));
+    ui.set_social_online_friends(ModelRc::new(VecModel::from(online_friends)));
+    ui.set_social_incoming(ModelRc::new(VecModel::from(incoming)));
+    ui.set_social_outgoing(ModelRc::new(VecModel::from(outgoing)));
+    ui.set_social_search_results(ModelRc::new(VecModel::from(search_items)));
+
+    let mut direct: Vec<ChoiceItem> = Vec::new();
+    let mut covered = std::collections::HashSet::new();
+    for friend in &social.friends {
+        if !friend.devices.is_empty() {
+            for d in &friend.devices {
+                covered.insert(d.id.clone());
+            }
+            direct.push(ChoiceItem {
+                id: friend.id.clone().into(),
+                name: format!("{} (@{})", friend.label(), friend.username).into(),
+                checked: false,
+            });
+        }
+    }
+    for peer in engine.snapshot().peers.iter().filter(|peer| peer.trusted && !covered.contains(&peer.id)) {
+        direct.push(ChoiceItem { id: peer.id.clone().into(), name: peer.name.clone().into(), checked: false });
+    }
+    ui.global::<ChatData>().set_direct_choices(ModelRc::new(VecModel::from(direct)));
+}
+
+fn social_action(ui: &AppWindow, engine: &Engine, action: impl FnOnce(&Engine) -> anyhow::Result<()> + Send + 'static) {
+    ui.set_social_busy(true);
+    ui.set_social_error("".into());
+    let engine = engine.clone();
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let result = action(&engine);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_social_busy(false);
+            if let Err(error) = result {
+                ui.set_social_error(error.to_string().into());
+            }
+            refresh_account(&ui, &engine);
+        });
+    });
 }
 
 /// Opération du compte (réseau et Argon2 : hors du fil de l'interface). `Ok(Some(clé))` : clé de
@@ -990,6 +1072,82 @@ pub fn run(engine: Engine) -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // ---- page Amis & accélération réseau automatique
+    {
+        let engine = engine.clone();
+        let weak = ui.as_weak();
+        ui.on_social_search(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let query = ui.get_social_search_input().to_string();
+            social_action(&ui, &engine, move |engine| engine.search_social_users(&query).map(|_| ()));
+        });
+    }
+    {
+        let engine = engine.clone();
+        let weak = ui.as_weak();
+        ui.on_social_add(move |target| {
+            let Some(ui) = weak.upgrade() else { return };
+            let target = target.to_string();
+            social_action(&ui, &engine, move |engine| engine.send_social_friend_request(&target).map(|_| ()));
+        });
+    }
+    {
+        let engine = engine.clone();
+        let weak = ui.as_weak();
+        ui.on_social_answer(move |user_id, accept| {
+            let Some(ui) = weak.upgrade() else { return };
+            let user_id = user_id.to_string();
+            social_action(&ui, &engine, move |engine| engine.answer_social_friend_request(&user_id, accept));
+        });
+    }
+    {
+        let engine = engine.clone();
+        let weak = ui.as_weak();
+        ui.on_social_remove(move |user_id| {
+            let Some(ui) = weak.upgrade() else { return };
+            let user_id = user_id.to_string();
+            social_action(&ui, &engine, move |engine| engine.remove_social_friend(&user_id));
+        });
+    }
+    {
+        let engine = engine.clone();
+        let weak = ui.as_weak();
+        let chat = chat.clone();
+        ui.on_social_chat(move |user_id| {
+            let Some(ui) = weak.upgrade() else { return };
+            match engine.open_friend_chat(&user_id) {
+                Ok(conversation) => {
+                    ui.set_page(chat::CHAT_PAGE);
+                    chat.open_conversation(&conversation);
+                }
+                Err(error) => ui.set_social_error(error.to_string().into()),
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let chat = chat.clone();
+        ui.on_social_new_group(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_page(chat::CHAT_PAGE);
+            chat.new_group();
+        });
+    }
+    {
+        let engine = engine.clone();
+        let weak = ui.as_weak();
+        ui.on_refresh_network(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            engine.set_status("Actualisation du réseau et des amis…");
+            social_action(&ui, &engine, |engine| {
+                engine.trigger_network_sync();
+                engine.refresh_social_now()?;
+                engine.set_status("Réseau et amis à jour");
+                Ok(())
+            });
+        });
+    }
+
     // ---- raccourcis globaux (doivent être enregistrés depuis le fil principal)
     let hotkeys = setup_hotkeys(&engine);
 
@@ -1122,6 +1280,7 @@ pub fn run(engine: Engine) -> Result<(), Box<dyn std::error::Error>> {
         type Setup = Box<dyn Fn(&AppWindow, &chat::Chat)>;
         let steps: Vec<(&str, Setup)> = vec![
             ("appareils", Box::new(|ui, _| ui.set_page(0))),
+            ("amis", Box::new(|ui, _| ui.set_page(5))),
             ("discussion", Box::new(|ui, _| ui.set_page(chat::CHAT_PAGE))),
             ("discussion-2", Box::new(|ui, chat| {
                 ui.set_page(chat::CHAT_PAGE);

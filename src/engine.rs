@@ -442,6 +442,13 @@ pub(crate) struct Inner {
     pub blob_fetching: Mutex<std::collections::HashSet<String>>,
     /// Amis entre comptes et demandes en cours.
     pub account_friends: Mutex<crate::account_friends::AccountFriendStore>,
+    /// Réseau social unifié (comptes Discord, amis, recherche, adresses publiques/réseau).
+    pub social: Mutex<crate::social::SocialState>,
+    /// Candidats UDP directs appris automatiquement via le relais (device_id → adresses).
+    pub direct_candidates: Mutex<HashMap<String, Vec<SocketAddr>>>,
+    /// Demande de ré-annonce UDP immédiate et de synchronisation réseau/amis.
+    pub force_reannounce: AtomicBool,
+    pub force_network_sync: AtomicBool,
     /// Notifications pas encore affichées par l'interface.
     pub notices: Mutex<Vec<Notice>>,
     /// État de la liaison Bluetooth, pour la page Appareils (vide : pas de Bluetooth).
@@ -546,6 +553,10 @@ impl Engine {
                 account: Mutex::new(account),
                 account_devices: Mutex::default(),
                 account_friends: Mutex::new(account_friends),
+                social: Mutex::default(),
+                direct_candidates: Mutex::default(),
+                force_reannounce: AtomicBool::new(true),
+                force_network_sync: AtomicBool::new(true),
                 blob_upload: Mutex::new(()),
                 relay_blobs: Mutex::default(),
                 blob_downloads: Mutex::default(),

@@ -1,7 +1,7 @@
 //! Réseau local : annonces UDP, écoute TCP et trames binaires.
 
 use crate::{
-    engine::{Engine, Inner},
+    engine::{lock, Engine, Inner},
     protocol::*,
 };
 use std::{
@@ -102,9 +102,24 @@ fn spawn_udp_listener(inner: Arc<Inner>) {
 fn spawn_udp_broadcaster(inner: Arc<Inner>) {
     thread::spawn(move || {
         let mut warned = false;
+        let mut last_sig: Option<String> = None;
         while !inner.shutdown.load(Ordering::SeqCst) {
             let port = inner.cfg.discovery_port;
             let mut sent = 0;
+
+            // Détection automatique de changement de réseau (Wi-Fi, Ethernet, DHCP, VPN) :
+            // invalide aussitôt les anciennes routes locales et déclenche une synchro immédiate
+            // des candidats IP auprès du relais pour maintenir l'accélération LAN à jour.
+            let (_, current_sig) = crate::social::active_lan_ipv4();
+            if let Some(prev) = &last_sig {
+                if prev != &current_sig {
+                    inner.on_network_changed(current_sig.clone());
+                }
+            } else {
+                lock(&inner.social).network_sig = current_sig.clone();
+            }
+            last_sig = Some(current_sig);
+            inner.force_reannounce.store(false, Ordering::SeqCst);
 
             // Tout ce qui est lent (liste des interfaces, sockets, résolution des adresses
             // saisies) est préparé AVANT de lire l'annonce. Sinon, un renommage pendant ce temps
@@ -140,10 +155,18 @@ fn spawn_udp_broadcaster(inner: Arc<Inner>) {
                 }
             }
 
-            // Adresses saisies par l'utilisateur (réseau qui bloque la diffusion, autre
-            // sous-réseau) et adresses de test : annonce envoyée directement à chacune.
+            // Adresses directes : candidats appris automatiquement via le relais (amis et
+            // appareils du compte, même si la diffusion UDP est bloquée), adresses saisies à la
+            // main (option avancée) et adresses de test.
             let mut direct = inner.cfg.extra_targets.clone();
             direct.extend(inner.manual_targets());
+            for addrs in lock(&inner.direct_candidates).values() {
+                for addr in addrs {
+                    if !direct.contains(addr) {
+                        direct.push(*addr);
+                    }
+                }
+            }
             let direct_socket = if direct.is_empty() { None } else { UdpSocket::bind(("0.0.0.0", 0)).ok() };
 
             // Relu à chaque tour, juste avant d'envoyer : le nom de l'appareil peut changer.
@@ -187,7 +210,13 @@ fn spawn_udp_broadcaster(inner: Arc<Inner>) {
             } else if sent > 0 {
                 warned = false;
             }
-            thread::sleep(BROADCAST_INTERVAL);
+            let until = std::time::Instant::now() + BROADCAST_INTERVAL;
+            while std::time::Instant::now() < until
+                && !inner.shutdown.load(Ordering::SeqCst)
+                && !inner.force_reannounce.load(Ordering::SeqCst)
+            {
+                thread::sleep(std::time::Duration::from_millis(200));
+            }
         }
     });
 }

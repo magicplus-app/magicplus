@@ -13,11 +13,12 @@
 pub mod accounts;
 pub mod discord;
 pub mod s3;
+pub mod social;
 
 use axum::{
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
     Json, Router,
@@ -39,6 +40,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{io::AsyncWriteExt, sync::Notify};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Paquet de message (déjà chiffré) : comme une trame de l'app.
@@ -258,12 +260,15 @@ impl Relay {
         ensure_column(&db, "messages", "s3_key", "TEXT")?;
         ensure_column(&db, "blobs", "s3_key", "TEXT")?;
         ensure_column(&db, "blobs", "s3_upload_id", "TEXT")?;
+        ensure_column(&db, "devices", "name", "TEXT NOT NULL DEFAULT ''")?;
+        ensure_column(&db, "devices", "platform", "TEXT NOT NULL DEFAULT ''")?;
         db.execute_batch(
             "CREATE INDEX IF NOT EXISTS messages_recipient_acked ON messages (recipient, acked, id);
              CREATE INDEX IF NOT EXISTS messages_sender ON messages (sender, id);",
         )?;
         db.execute_batch(accounts::SCHEMA)?;
         db.execute_batch(discord::SCHEMA)?;
+        db.execute_batch(social::SCHEMA)?;
         Ok(Arc::new(Self {
             db: Mutex::new(db),
             blobs: dir.join("blobs"),
@@ -389,6 +394,54 @@ impl Relay {
 
 // ------------------------------------------------------------------ routes
 
+fn origin_allowed(origin: &str, extra: &[String]) -> bool {
+    if extra.iter().any(|item| item == "*" || item.eq_ignore_ascii_case(origin)) {
+        return true;
+    }
+    let o = origin.trim_end_matches('/');
+    if matches!(
+        o,
+        "https://magicplus-service.iptron.xyz"
+            | "https://magicplus.iptron.xyz"
+            | "http://tauri.localhost"
+            | "https://tauri.localhost"
+            | "tauri://localhost"
+    ) {
+        return true;
+    }
+    for prefix in ["http://127.0.0.1:", "http://localhost:", "https://127.0.0.1:", "https://localhost:"] {
+        if let Some(port) = o.strip_prefix(prefix) {
+            if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    matches!(o, "http://127.0.0.1" | "http://localhost")
+}
+
+fn cors_layer() -> CorsLayer {
+    let extra: Vec<String> = std::env::var("MAGICPLUS_RELAIS_CORS_ORIGINS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(move |value, _| {
+            value.to_str().map(|s| origin_allowed(s, &extra)).unwrap_or(false)
+        }))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
+        .max_age(Duration::from_secs(600))
+}
+
 pub fn router(relay: Arc<Relay>) -> Router {
     Router::new()
         .route("/", get(discord::home))
@@ -402,6 +455,13 @@ pub fn router(relay: Arc<Relay>) -> Router {
         .route("/v1/auth/discord/status", get(discord::status))
         .route("/v1/auth/discord/me", get(discord::me))
         .route("/v1/auth/discord/logout", post(discord::logout))
+        .route("/v1/network/endpoints", post(social::update_endpoints))
+        .route("/v1/network/peers", get(social::network_peers))
+        .route("/v1/users/search", get(social::search_users))
+        .route("/v1/friends", get(social::list_friends))
+        .route("/v1/friends/request", post(social::request_friend))
+        .route("/v1/friends/answer", post(social::answer_friend))
+        .route("/v1/friends/{userId}", delete(social::remove_friend))
         .route("/v1/messages", post(send_messages).get(fetch_messages))
         .route("/v1/messages/ack", post(ack_messages))
         .route("/v1/messages/history", get(fetch_history))
@@ -422,6 +482,7 @@ pub fn router(relay: Arc<Relay>) -> Router {
         .route("/v1/accounts/{name}/devices", put(accounts::update_devices))
         .route("/v1/accounts/{name}/credentials", put(accounts::update_credentials))
         .layer(DefaultBodyLimit::max(MAX_BATCH.min(8) * MAX_MESSAGE_BYTES * 4 / 3 + 64 * 1024))
+        .layer(cors_layer())
         .with_state(relay)
 }
 
@@ -951,16 +1012,35 @@ async fn upload_part(
     let _guard = UploadGuard { relay: &relay, id: id.clone() };
     let (size, received, next, s3_key, s3_upload_id) = {
         let db = relay.db();
-        let row: Option<(String, i64, i64, i64, bool, Option<String>, Option<String>)> = db
+        struct BlobPartRow {
+            owner: String,
+            size: i64,
+            received: i64,
+            next: i64,
+            complete: bool,
+            s3_key: Option<String>,
+            s3_upload_id: Option<String>,
+        }
+        let row: Option<BlobPartRow> = db
             .query_row(
                 "SELECT owner, size, received, next_part, complete, s3_key, s3_upload_id FROM blobs WHERE id = ?1",
                 params![id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
+                |row| {
+                    Ok(BlobPartRow {
+                        owner: row.get(0)?,
+                        size: row.get(1)?,
+                        received: row.get(2)?,
+                        next: row.get(3)?,
+                        complete: row.get(4)?,
+                        s3_key: row.get(5)?,
+                        s3_upload_id: row.get(6)?,
+                    })
+                },
             )
             .optional()?;
         match row {
-            Some((o, size, received, next, false, s3_key, s3_upload_id)) if o == owner => (size, received, next, s3_key, s3_upload_id),
-            Some((o, ..)) if o == owner => return Err(ApiError::new(StatusCode::CONFLICT, "fichier déjà complet")),
+            Some(r) if r.owner == owner && !r.complete => (r.size, r.received, r.next, r.s3_key, r.s3_upload_id),
+            Some(r) if r.owner == owner => return Err(ApiError::new(StatusCode::CONFLICT, "fichier déjà complet")),
             _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "fichier inconnu")),
         }
     };
@@ -998,20 +1078,33 @@ async fn complete_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path
     let owner = relay.device(&headers)?;
     let (size, s3_key, s3_upload_id, parts) = {
         let db = relay.db();
-        let row: Option<(String, i64, i64, Option<String>, Option<String>)> = db
+        struct BlobCompleteRow {
+            owner: String,
+            size: i64,
+            received: i64,
+            s3_key: Option<String>,
+            s3_upload_id: Option<String>,
+        }
+        let row: Option<BlobCompleteRow> = db
             .query_row("SELECT owner, size, received, s3_key, s3_upload_id FROM blobs WHERE id = ?1", params![id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+                Ok(BlobCompleteRow {
+                    owner: row.get(0)?,
+                    size: row.get(1)?,
+                    received: row.get(2)?,
+                    s3_key: row.get(3)?,
+                    s3_upload_id: row.get(4)?,
+                })
             })
             .optional()?;
         match row {
-            Some((o, size, received, s3_key, s3_upload_id)) if o == owner && size == received => {
+            Some(r) if r.owner == owner && r.size == r.received => {
                 let mut stmt = db.prepare("SELECT part_number, etag FROM blob_parts WHERE blob = ?1 ORDER BY part_number")?;
                 let parts = stmt
                     .query_map(params![id], |row| Ok((row.get::<_, i64>(0)? as u32, row.get::<_, String>(1)?)))?
                     .collect::<Result<Vec<_>, _>>()?;
-                (size, s3_key, s3_upload_id, parts)
+                (r.size, r.s3_key, r.s3_upload_id, parts)
             }
-            Some((o, ..)) if o == owner => return Err(ApiError::bad("fichier incomplet")),
+            Some(r) if r.owner == owner => return Err(ApiError::bad("fichier incomplet")),
             _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "fichier inconnu")),
         }
     };

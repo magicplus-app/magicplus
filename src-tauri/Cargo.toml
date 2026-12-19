@@ -1,0 +1,32 @@
+[package]
+name = "magicplus-desktop"
+version = "0.15.0"
+edition = "2021"
+description = "Interface bureau Tauri v2 + React (HeroUI v3) pour MagicPlus."
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+# Intègre `ui-react/dist` dans l'exécutable (par défaut dans `npx tauri build`).
+# Laisser désactivé pour `npx tauri dev` (charge `http://127.0.0.1:1420`).
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+magicplus = { path = ".." }
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

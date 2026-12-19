@@ -66,12 +66,22 @@ impl DiscordConfig {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DiscordDeviceDetail {
+    pub id: String,
+    pub public_key: String,
+    pub name: String,
+    pub platform: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DiscordUserInfo {
     pub discord_id: String,
     pub username: String,
     pub display_name: String,
     pub avatar_url: String,
     pub devices: Vec<String>,
+    pub device_details: Vec<DiscordDeviceDetail>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,16 +128,30 @@ p{{margin:0;color:#b5bac1;font-size:14px;line-height:1.5}}
     ))
 }
 
-fn devices_for(relay: &Relay, discord_id: &str) -> Vec<String> {
+fn devices_for(relay: &Relay, discord_id: &str) -> (Vec<String>, Vec<DiscordDeviceDetail>) {
     let db = relay.db();
-    let Ok(mut stmt) = db.prepare("SELECT device FROM discord_account_devices WHERE discord_id = ?1 ORDER BY linked_at") else {
-        return Vec::new();
+    let Ok(mut stmt) = db.prepare(
+        "SELECT d.id, d.public_key, d.name, d.platform
+         FROM discord_account_devices dad
+         JOIN devices d ON d.id = dad.device
+         WHERE dad.discord_id = ?1
+         ORDER BY dad.linked_at",
+    ) else {
+        return (Vec::new(), Vec::new());
     };
-    let rows = match stmt.query_map(params![discord_id], |r| r.get::<_, String>(0)) {
+    let details: Vec<DiscordDeviceDetail> = match stmt.query_map(params![discord_id], |r| {
+        Ok(DiscordDeviceDetail {
+            id: r.get(0)?,
+            public_key: r.get(1)?,
+            name: r.get(2)?,
+            platform: r.get(3)?,
+        })
+    }) {
         Ok(iter) => iter.filter_map(Result::ok).collect(),
         Err(_) => Vec::new(),
     };
-    rows
+    let ids = details.iter().map(|d| d.id.clone()).collect();
+    (ids, details)
 }
 
 fn create_flow_url(relay: &Relay, cfg: &DiscordConfig, device_id: String) -> (String, String) {
@@ -303,8 +327,8 @@ pub async fn callback(State(relay): State<Arc<Relay>>, Query(query): Query<Callb
                 )?;
             }
         }
-        let devices = devices_for(&relay, &me.id);
-        Ok(DiscordUserInfo { discord_id: me.id, username: me.username, display_name, avatar_url, devices })
+        let (devices, device_details) = devices_for(&relay, &me.id);
+        Ok(DiscordUserInfo { discord_id: me.id, username: me.username, display_name, avatar_url, devices, device_details })
     })()
     .await;
 
@@ -385,10 +409,10 @@ pub async fn me(State(relay): State<Arc<Relay>>, headers: HeaderMap) -> ApiResul
     let Some((discord_id, username, display_name, avatar_url)) = row else {
         return Ok(Json(serde_json::json!({ "linked": false })));
     };
-    let devices = devices_for(&relay, &discord_id);
+    let (devices, device_details) = devices_for(&relay, &discord_id);
     Ok(Json(serde_json::json!({
         "linked": true,
-        "account": DiscordUserInfo { discord_id, username, display_name, avatar_url, devices }
+        "account": DiscordUserInfo { discord_id, username, display_name, avatar_url, devices, device_details }
     })))
 }
 

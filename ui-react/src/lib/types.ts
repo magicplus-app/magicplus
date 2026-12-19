@@ -1,0 +1,192 @@
+export type PageId = "chat" | "friends" | "network" | "transfers" | "clipboard" | "settings";
+
+export type PresenceKind = "online" | "idle" | "dnd" | "invisible";
+
+export type ThemeMode = "light" | "dark" | "system";
+
+export interface RelayStatus {
+  url: string | null;
+  connected: boolean;
+  error: string;
+}
+
+export interface AccountInfo {
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isDiscord: boolean;
+  devices: string[];
+}
+
+export interface PeerItem {
+  id: string;
+  name: string;
+  deviceName: string;
+  alias: string;
+  pseudo: string;
+  platform: string;
+  fingerprint: string;
+  trusted: boolean;
+  online: boolean;
+  directLan: boolean;
+  keyChanged: boolean;
+  wantsPairing: boolean;
+}
+
+export interface FriendDevice {
+  id: string;
+  name: string;
+  platform: string;
+  online: boolean;
+  sameNetwork: boolean;
+}
+
+export interface SocialUser {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string;
+  initials: string;
+  online: boolean;
+  directLan: boolean;
+  relation: "none" | "friend" | "sent" | "received" | "self";
+  devices: FriendDevice[];
+}
+
+export interface SocialSnapshot {
+  friends: SocialUser[];
+  incoming: SocialUser[];
+  outgoing: SocialUser[];
+  search: SocialUser[];
+  error: string;
+}
+
+export interface ManualAddress {
+  address: string;
+  status: string;
+  state: "idle" | "found" | "error";
+}
+
+export interface TransferItem {
+  id: string;
+  fileName: string;
+  details: string;
+  progress: number;
+  state: "active" | "done" | "failed" | "paused";
+  error: string;
+  sending: boolean;
+}
+
+export interface ReceivedFile {
+  id: string;
+  fileName: string;
+  size: string;
+  from: string;
+  path: string;
+}
+
+export interface ClipboardState {
+  text: string;
+  from: string;
+}
+
+export interface ConversationMember {
+  id: string;
+  name: string;
+  me: boolean;
+  online: boolean;
+  presence: PresenceKind;
+}
+
+export interface ConversationSummary {
+  id: string;
+  kind: "direct" | "group";
+  title: string;
+  initials: string;
+  preview: string;
+  timestamp: string;
+  unread: number;
+  online: boolean;
+  directLan: boolean;
+  closed: boolean;
+  memberCount: number;
+  members: ConversationMember[];
+}
+
+export interface MessageAttachment {
+  id: string;
+  name: string;
+  size: string;
+  kind: "image" | "video" | "file";
+  path?: string;
+}
+
+export interface MessageReaction {
+  emoji: string;
+  count: number;
+  mine: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorInitials: string;
+  me: boolean;
+  text: string;
+  time: string;
+  edited: boolean;
+  pinned: boolean;
+  status: "sending" | "sent" | "delivered" | "read" | "failed";
+  replyTo?: {
+    id: string;
+    author: string;
+    excerpt: string;
+  };
+  attachments: MessageAttachment[];
+  reactions: MessageReaction[];
+}
+
+export interface AppSettings {
+  autoCopyReceived: boolean;
+  autoUpdate: boolean;
+  resumeHours: number;
+  receiveFolder: string;
+  notifDirect: boolean;
+  notifGroups: "all" | "mentions" | "never";
+  notifPreview: boolean;
+  notifSound: boolean;
+  presence: PresenceKind;
+  theme: ThemeMode;
+  deviceName: string;
+  pseudo: string;
+  bio: string;
+  pronouns: string;
+}
+
+export interface AppSnapshot {
+  runtime: "desktop" | "web";
+  version: string;
+  deviceId: string;
+  deviceName: string;
+  devicePlatform: string;
+  deviceFingerprint: string;
+  relay: RelayStatus;
+  account: AccountInfo | null;
+  directLanCount: number;
+  networkSummary: string;
+  firewallBlocked: boolean;
+  firewallError: string;
+  firewallFixing: boolean;
+  localAddresses: string[];
+  manualAddresses: ManualAddress[];
+  peers: PeerItem[];
+  transfers: TransferItem[];
+  received: ReceivedFile[];
+  clipboard: ClipboardState | null;
+  statusText: string;
+  chatUnread: number;
+  settings: AppSettings;
+  social: SocialSnapshot;
+  conversations: ConversationSummary[];
+}

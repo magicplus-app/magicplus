@@ -247,8 +247,14 @@ pub fn verify_devices(signed: &SignedDevices, sign_key: &str, username: &str) ->
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccountView {
     pub username: String,
+    /// Nom affiché (Discord ou pseudo).
+    pub display_name: String,
+    /// URL d'avatar Discord si disponible.
+    pub avatar_url: Option<String>,
     /// Appareils du compte (nom affiché), dont celui-ci.
     pub devices: Vec<String>,
+    /// Vrai si connecté via Discord OAuth2 (pas de mot de passe local).
+    pub is_discord: bool,
 }
 
 #[derive(Deserialize)]
@@ -292,9 +298,12 @@ impl Engine {
     /// Compte de cet appareil (s'il en a un).
     pub fn account(&self) -> Option<AccountView> {
         let keys = lock(&self.inner.account).clone()?;
-        let username = keys.display_name.unwrap_or(keys.username);
+        let is_discord = keys.discord_id.is_some();
+        let display_name = keys.display_name.clone().unwrap_or_else(|| keys.username.clone());
+        let username = keys.username;
+        let avatar_url = keys.avatar_url;
         let devices = lock(&self.inner.account_devices).iter().map(|d| if d.name.is_empty() { d.id.clone() } else { d.name.clone() }).collect();
-        Some(AccountView { username, devices })
+        Some(AccountView { username, display_name, avatar_url, devices, is_discord })
     }
 
     /// Crée un compte avec cet appareil. Renvoie la clé de secours, à noter.
@@ -460,21 +469,33 @@ impl Engine {
                     let raw_user = info["username"].as_str().unwrap_or("discord");
                     let display_name = info["displayName"].as_str().unwrap_or(raw_user).to_string();
                     let avatar_url = info["avatarUrl"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
-                    let devices: Vec<AccountDevice> = info["devices"]
-                        .as_array()
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|v| v.as_str())
-                                .map(|id| AccountDevice { id: id.to_string(), public_key: String::new(), name: id.to_string() })
-                                .collect()
-                        })
-                        .unwrap_or_else(|| vec![self.this_device()]);
+                    let devices: Vec<AccountDevice> = if let Some(arr) = info["deviceDetails"].as_array() {
+                        arr.iter()
+                            .filter_map(|v| {
+                                let id = v["id"].as_str()?.to_string();
+                                let public_key = v["publicKey"].as_str().unwrap_or("").to_string();
+                                let name = v["name"].as_str().filter(|s| !s.is_empty()).unwrap_or(&id).to_string();
+                                Some(AccountDevice { id, public_key, name })
+                            })
+                            .collect()
+                    } else {
+                        info["devices"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_str())
+                                    .map(|id| AccountDevice { id: id.to_string(), public_key: String::new(), name: id.to_string() })
+                                    .collect()
+                            })
+                            .unwrap_or_else(|| vec![self.this_device()])
+                    };
                     let mut keys = AccountKeys::generate(&normalize_username(raw_user));
                     keys.discord_id = Some(discord_id);
                     keys.display_name = Some(display_name.clone());
                     keys.avatar_url = avatar_url;
                     *lock(&self.inner.account_devices) = devices;
                     self.save_account(&keys)?;
+                    self.inner.force_network_sync.store(true, std::sync::atomic::Ordering::SeqCst);
                     self.set_status(format!("Connecté avec Discord ({display_name})"));
                     return Ok(());
                 }
@@ -493,6 +514,8 @@ impl Engine {
             self.inner.store.remove(ACCOUNT_FILE);
             *lock(&self.inner.account) = None;
             lock(&self.inner.account_devices).clear();
+            *lock(&self.inner.social) = crate::social::SocialState::default();
+            lock(&self.inner.direct_candidates).clear();
             self.inner.touch();
             self.set_status(format!("Appareil déconnecté du compte Discord « {} »", keys.display_name.as_deref().unwrap_or(&keys.username)));
             return Ok(());
@@ -527,17 +550,17 @@ fn open_browser(url: &str) -> Result<()> {
             .creation_flags(0x0800_0000)
             .spawn()
             .context("ouverture du navigateur")?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open").arg(url).spawn().context("ouverture du navigateur")?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         std::process::Command::new("xdg-open").arg(url).spawn().context("ouverture du navigateur")?;
-        return Ok(());
+        Ok(())
     }
 }
 

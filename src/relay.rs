@@ -352,6 +352,7 @@ impl Inner {
     }
 
     /// Supprime manuellement un fichier chiffré stocké sur le serveur (S3 / disque).
+    #[allow(dead_code)]
     pub(crate) fn relay_delete_blob(&self, blob_id: &str) -> Result<()> {
         let url = self.relay_url().ok_or_else(|| anyhow!("pas de relais"))?;
         let response = self.relay_call(&url, "DELETE", &format!("/v1/blobs/{blob_id}"), None, 30)?;
@@ -362,6 +363,7 @@ impl Inner {
     }
 
     /// Supprime manuellement des messages archivés sur le serveur.
+    #[allow(dead_code)]
     pub(crate) fn relay_delete_messages(&self, ids: &[i64]) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
@@ -376,6 +378,7 @@ impl Inner {
     }
 
     /// Récupère l'historique chiffré conservé sur le serveur depuis `after`.
+    #[allow(dead_code)]
     pub(crate) fn relay_fetch_history(&self, after: i64, limit: usize) -> Result<Vec<serde_json::Value>> {
         let url = self.relay_url().ok_or_else(|| anyhow!("pas de relais"))?;
         let response = self.relay_call(&url, "GET", &format!("/v1/messages/history?after={after}&limit={limit}"), None, 30)?;
@@ -419,8 +422,39 @@ impl Inner {
     }
 }
 
-/// Fil du relais : relève la boîte aux lettres en continu (attente longue).
+/// Fil du relais : relève la boîte aux lettres en continu (attente longue) et lance un fil
+/// dédié qui synchronise les amis et les adresses LAN immédiatement à chaque changement de réseau.
 pub(crate) fn spawn_relay_listener(inner: Arc<Inner>) {
+    {
+        let sync_inner = inner.clone();
+        thread::spawn(move || {
+            let mut last_sync: Option<Instant> = None;
+            let mut last_sig = String::new();
+            while !sync_inner.shutdown.load(Ordering::SeqCst) {
+                if sync_inner.relay_url().is_none() || !lock(&sync_inner.relay).connected {
+                    thread::sleep(Duration::from_millis(500));
+                    continue;
+                }
+                let has_discord = lock(&sync_inner.account).as_ref().is_some_and(|a| a.discord_id.is_some());
+                let forced = sync_inner.force_network_sync.swap(false, Ordering::SeqCst);
+                let cur_sig = lock(&sync_inner.social).network_sig.clone();
+                let sig_changed = !cur_sig.is_empty() && cur_sig != last_sig;
+                let due = if has_discord {
+                    last_sync.is_none_or(|at| at.elapsed() >= Duration::from_secs(30))
+                } else {
+                    last_sync.is_none() || sig_changed
+                };
+                if forced || sig_changed || due {
+                    last_sync = Some(Instant::now());
+                    last_sig = cur_sig;
+                    if let Err(error) = sync_inner.sync_social_and_network() {
+                        eprintln!("[réseau/amis] synchro impossible : {error}");
+                    }
+                }
+                thread::sleep(Duration::from_millis(500));
+            }
+        });
+    }
     thread::spawn(move || {
         let mut failures: u32 = 0;
         // Listes d'appareils des comptes (le nôtre, nos amis) : relues au démarrage puis toutes

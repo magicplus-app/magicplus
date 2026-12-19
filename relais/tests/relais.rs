@@ -167,3 +167,47 @@ async fn messages_stay_in_history_until_manually_deleted() {
     let (_, hist_b) = call_json(&app, "GET", "/v1/messages/history?after=0", Some(&b.token), Value::Null).await;
     assert!(hist_b["messages"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn cors_allows_web_and_local_origins_and_blocks_foreign() {
+    use axum::http::{header, Request};
+    use tower::ServiceExt;
+
+    let (app, _dir) = relay();
+
+    let allowed_preflight = Request::builder()
+        .method("OPTIONS")
+        .uri("/v1/info")
+        .header(header::ORIGIN, "http://127.0.0.1:4173")
+        .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+        .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "authorization,content-type")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(allowed_preflight).await.unwrap();
+    assert_eq!(
+        resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).and_then(|v| v.to_str().ok()),
+        Some("http://127.0.0.1:4173")
+    );
+
+    let prod_req = Request::builder()
+        .method("GET")
+        .uri("/v1/info")
+        .header(header::ORIGIN, "https://magicplus.iptron.xyz")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(prod_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).and_then(|v| v.to_str().ok()),
+        Some("https://magicplus.iptron.xyz")
+    );
+
+    let foreign_req = Request::builder()
+        .method("GET")
+        .uri("/v1/info")
+        .header(header::ORIGIN, "https://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(foreign_req).await.unwrap();
+    assert!(resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+}

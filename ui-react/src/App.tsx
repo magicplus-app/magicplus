@@ -1,0 +1,345 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Spinner } from "@heroui/react";
+import { getTransport, type MagicPlusTransport } from "./lib/transport";
+import type { AppSnapshot, ChatMessage, PageId, ThemeMode } from "./lib/types";
+import { AppShell } from "./components/AppShell";
+import { LoginView } from "./components/LoginView";
+import { ChatView } from "./components/ChatView";
+import { FriendsView } from "./components/FriendsView";
+import { NetworkView } from "./components/NetworkView";
+import { TransfersView } from "./components/TransfersView";
+import { ClipboardView } from "./components/ClipboardView";
+import { SettingsView } from "./components/SettingsView";
+
+function applyDocumentTheme(mode: ThemeMode) {
+  const prefersDark =
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = mode === "dark" || (mode === "system" && prefersDark);
+  const root = document.documentElement;
+  root.classList.toggle("dark", dark);
+  root.classList.toggle("light", !dark);
+  root.setAttribute("data-theme", dark ? "dark" : "light");
+}
+
+export function App() {
+  const [transport, setTransport] = useState<MagicPlusTransport | null>(null);
+  const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
+  const [page, setPage] = useState<PageId>("chat");
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [localTheme, setLocalTheme] = useState<ThemeMode>("light");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [socialBusy, setSocialBusy] = useState(false);
+  const [netBusy, setNetBusy] = useState(false);
+  const [newGroupSignal, setNewGroupSignal] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3500);
+  }, []);
+
+  const activeConvRef = useRef<string | null>(null);
+  activeConvRef.current = activeConvId;
+
+  const reload = useCallback(async (tr: MagicPlusTransport, convId: string | null) => {
+    const snap = await tr.getSnapshot();
+    setSnapshot(snap);
+    setLocalTheme(snap.settings.theme);
+    applyDocumentTheme(snap.settings.theme);
+    const chosen = convId ?? activeConvRef.current ?? snap.conversations[0]?.id ?? null;
+    if (chosen) {
+      setActiveConvId((prev) => prev ?? chosen);
+      try {
+        const list = await tr.getMessages(chosen);
+        setMessages(list);
+      } catch {
+        setMessages([]);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    let unsub: (() => void) | undefined;
+    (async () => {
+      const tr = await getTransport();
+      if (!mounted) return;
+      setTransport(tr);
+      await reload(tr, null);
+      unsub = await tr.subscribe(() => {
+        void reload(tr, activeConvRef.current);
+      });
+    })();
+    return () => {
+      mounted = false;
+      unsub?.();
+    };
+  }, [reload]);
+
+  useEffect(() => {
+    applyDocumentTheme(localTheme);
+  }, [localTheme]);
+
+  useEffect(() => {
+    if (!transport || !activeConvId) return;
+    let cancelled = false;
+    void (async () => {
+      const list = await transport.getMessages(activeConvId);
+      if (!cancelled) {
+        setMessages(list);
+        await transport.markRead(activeConvId);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [transport, activeConvId]);
+
+  if (!snapshot || !transport) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-[var(--mp-rail)]">
+        <Spinner size="md" />
+      </div>
+    );
+  }
+
+  const handleLogin = async () => {
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      await transport.loginWithDiscord();
+      await reload(transport, null);
+    } catch (e) {
+      setAuthError(e instanceof Error ? e.message : "Connexion impossible");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  if (!snapshot.account) {
+    return (
+      <LoginView
+        relay={snapshot.relay}
+        busy={authBusy}
+        error={authError}
+        runtime={snapshot.runtime}
+        onLogin={() => void handleLogin()}
+        onRetry={() => void transport.refreshNetwork().then(() => reload(transport, null))}
+      />
+    );
+  }
+
+  const runAction = async (fn: () => Promise<void>, successMsg?: string) => {
+    try {
+      await fn();
+      if (successMsg) showToast(successMsg);
+      await reload(transport, activeConvId);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Action impossible");
+    }
+  };
+
+  const toggleTheme = () => {
+    const next: ThemeMode = localTheme === "dark" ? "light" : "dark";
+    setLocalTheme(next);
+    void runAction(() => transport.updateSettings({ theme: next }));
+  };
+
+  return (
+    <AppShell
+      page={page}
+      onNavigate={setPage}
+      unreadChat={snapshot.chatUnread}
+      pendingFriends={snapshot.social.incoming.length}
+      directLanCount={snapshot.directLanCount}
+      relayConnected={snapshot.relay.connected}
+      account={snapshot.account}
+      presence={snapshot.settings.presence}
+      onPresenceChange={(p) => void runAction(() => transport.setPresence(p))}
+      theme={localTheme}
+      onThemeToggle={toggleTheme}
+    >
+      {page === "chat" && (
+        <ChatView
+          conversations={snapshot.conversations}
+          friends={snapshot.social.friends}
+          activeId={activeConvId}
+          messages={messages}
+          onSelect={setActiveConvId}
+          onSend={async (cid, text, replyTo) => {
+            await runAction(() => transport.sendMessage(cid, text, replyTo));
+          }}
+          onAttach={async (cid, text) => {
+            await runAction(() => transport.attachAndSend(cid, text));
+          }}
+          onEdit={async (cid, mid, text) => {
+            await runAction(() => transport.editMessage(cid, mid, text));
+          }}
+          onDelete={async (cid, mid) => {
+            await runAction(() => transport.deleteMessage(cid, mid));
+          }}
+          onReact={async (cid, mid, emoji) => {
+            await runAction(() => transport.toggleReaction(cid, mid, emoji));
+          }}
+          onPin={async (cid, mid, pin) => {
+            await runAction(() => transport.pinMessage(cid, mid, pin));
+          }}
+          onOpenFriend={async (uid) => {
+            const cid = await transport.openFriendChat(uid);
+            setActiveConvId(cid);
+            setPage("chat");
+            await reload(transport, cid);
+          }}
+          onCreateGroup={async (name, friendIds) => {
+            const cid = await transport.createGroup(name, friendIds);
+            setActiveConvId(cid);
+            setPage("chat");
+            await reload(transport, cid);
+          }}
+          onAddMembers={async (cid, friendIds) => {
+            await runAction(() => transport.addMembers(cid, friendIds), "Membres ajoutés");
+          }}
+          onRenameGroup={async (cid, name) => {
+            await runAction(() => transport.renameGroup(cid, name), "Groupe renommé");
+          }}
+          onLeaveGroup={async (cid) => {
+            await runAction(() => transport.leaveGroup(cid), "Groupe quitté");
+            setActiveConvId(null);
+          }}
+          openNewGroupSignal={newGroupSignal}
+          onConsumeNewGroupSignal={() => setNewGroupSignal(0)}
+          onGoToFriends={() => setPage("friends")}
+        />
+      )}
+
+      {page === "friends" && (
+        <FriendsView
+          social={snapshot.social}
+          busy={socialBusy}
+          onSearch={(q) => {
+            setSocialBusy(true);
+            void transport
+              .searchUsers(q)
+              .then(() => reload(transport, activeConvId))
+              .catch((e) => showToast(e instanceof Error ? e.message : "Recherche impossible"))
+              .finally(() => setSocialBusy(false));
+          }}
+          onAdd={(target) => {
+            setSocialBusy(true);
+            void transport
+              .sendFriendRequest(target)
+              .then((msg) => {
+                showToast(msg);
+                return reload(transport, activeConvId);
+              })
+              .catch((e) => showToast(e instanceof Error ? e.message : "Ajout impossible"))
+              .finally(() => setSocialBusy(false));
+          }}
+          onAnswer={(uid, accept) =>
+            void runAction(
+              () => transport.answerFriendRequest(uid, accept),
+              accept ? "Demande acceptée" : "Demande retirée"
+            )
+          }
+          onRemove={(uid) => void runAction(() => transport.removeFriend(uid), "Ami retiré")}
+          onMessage={(uid) => {
+            void transport
+              .openFriendChat(uid)
+              .then((cid) => {
+                setActiveConvId(cid);
+                setPage("chat");
+                return reload(transport, cid);
+              })
+              .catch((e) => showToast(e instanceof Error ? e.message : "Ouverture impossible"));
+          }}
+          onNewGroup={() => {
+            setPage("chat");
+            setNewGroupSignal((n) => n + 1);
+          }}
+        />
+      )}
+
+      {page === "network" && (
+        <NetworkView
+          snapshot={snapshot}
+          busy={netBusy}
+          onRefresh={() => {
+            setNetBusy(true);
+            void transport
+              .refreshNetwork()
+              .then(() => {
+                showToast("Réseau actualisé");
+                return reload(transport, activeConvId);
+              })
+              .catch((e) => showToast(e instanceof Error ? e.message : "Erreur réseau"))
+              .finally(() => setNetBusy(false));
+          }}
+          onAllowFirewall={() => void runAction(() => transport.allowFirewall())}
+          onTrust={(id) => void runAction(() => transport.trustPeer(id), "Appareil associé")}
+          onForget={(id) => void runAction(() => transport.forgetPeer(id), "Appareil oublié")}
+          onChatPeer={(id) => {
+            void transport
+              .openDirectPeer(id)
+              .then((cid) => {
+                setActiveConvId(cid);
+                setPage("chat");
+                return reload(transport, cid);
+              })
+              .catch((e) => showToast(e instanceof Error ? e.message : "Ouverture impossible"));
+          }}
+          onAddManual={(addr) => void runAction(() => transport.addManualAddress(addr))}
+          onRemoveManual={(addr) => void runAction(() => transport.removeManualAddress(addr))}
+        />
+      )}
+
+      {page === "transfers" && (
+        <TransfersView
+          transfers={snapshot.transfers}
+          received={snapshot.received}
+          receiveFolder={snapshot.settings.receiveFolder}
+          onSendFiles={() => void runAction(() => transport.pickAndSendFiles())}
+          onCancel={(id) => void runAction(() => transport.cancelTransfer(id))}
+          onOpenPath={(p) => void runAction(() => transport.openPath(p))}
+          onRemoveReceived={(id) => void runAction(() => transport.removeReceived(id))}
+        />
+      )}
+
+      {page === "clipboard" && (
+        <ClipboardView
+          clipboard={snapshot.clipboard}
+          onSend={() => void runAction(() => transport.sendClipboard(), "Presse-papiers envoyé")}
+          onCopy={(text) => void runAction(() => transport.copyText(text), "Copié")}
+        />
+      )}
+
+      {page === "settings" && (
+        <SettingsView
+          snapshot={snapshot}
+          onSaveProfile={async (data) => {
+            await runAction(() => transport.saveProfile(data));
+          }}
+          onUpdateSettings={async (patch) => {
+            if (patch.theme) setLocalTheme(patch.theme);
+            await runAction(() => transport.updateSettings(patch));
+          }}
+          onChooseFolder={async () => {
+            const folder = await transport.chooseReceiveFolder();
+            if (folder) await reload(transport, activeConvId);
+          }}
+          onLogout={async () => {
+            await runAction(() => transport.logout());
+          }}
+        />
+      )}
+
+      {toast && (
+        <div className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-4 py-2.5 text-[13px] font-medium text-[var(--mp-ink)] shadow-lg">
+          {toast}
+        </div>
+      )}
+    </AppShell>
+  );
+}

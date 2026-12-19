@@ -1,0 +1,922 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Button,
+  Checkbox,
+  Chip,
+  Dropdown,
+  Input,
+  Label,
+  Modal,
+  Popover,
+  SearchField,
+  TextArea,
+  TextField,
+} from "@heroui/react";
+import {
+  Hash,
+  Paperclip,
+  Plus,
+  Send,
+  Smile,
+  Reply,
+  Pencil,
+  Trash2,
+  Pin,
+  MoreHorizontal,
+  Users,
+  LogOut,
+  Wifi,
+  Check,
+  CheckCheck,
+  MessageSquarePlus,
+  X,
+  FileText,
+} from "lucide-react";
+import type { ChatMessage, ConversationSummary, SocialUser } from "../lib/types";
+import { AvatarWithStatus } from "./AvatarWithStatus";
+
+const QUICK_EMOJIS = ["👍", "❤️", "😂", "🔥", "🎉", "👀", "✅", "🙏"];
+
+export function ChatView({
+  conversations,
+  friends,
+  activeId,
+  messages,
+  onSelect,
+  onSend,
+  onAttach,
+  onEdit,
+  onDelete,
+  onReact,
+  onPin,
+  onOpenFriend,
+  onCreateGroup,
+  onAddMembers,
+  onRenameGroup,
+  onLeaveGroup,
+  openNewGroupSignal,
+  onConsumeNewGroupSignal,
+  onGoToFriends,
+}: {
+  conversations: ConversationSummary[];
+  friends: SocialUser[];
+  activeId: string | null;
+  messages: ChatMessage[];
+  onSelect: (id: string) => void;
+  onSend: (conversationId: string, text: string, replyTo?: string | null) => Promise<void>;
+  onAttach: (conversationId: string, text: string) => Promise<void>;
+  onEdit: (conversationId: string, messageId: string, text: string) => Promise<void>;
+  onDelete: (conversationId: string, messageId: string) => Promise<void>;
+  onReact: (conversationId: string, messageId: string, emoji: string) => Promise<void>;
+  onPin: (conversationId: string, messageId: string, pin: boolean) => Promise<void>;
+  onOpenFriend: (userId: string) => Promise<void>;
+  onCreateGroup: (name: string, friendIds: string[]) => Promise<void>;
+  onAddMembers: (conversationId: string, friendIds: string[]) => Promise<void>;
+  onRenameGroup: (conversationId: string, name: string) => Promise<void>;
+  onLeaveGroup: (conversationId: string) => Promise<void>;
+  openNewGroupSignal: number;
+  onConsumeNewGroupSignal: () => void;
+  onGoToFriends: () => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const [draft, setDraft] = useState("");
+  const [replyTo, setReplyTo] = useState<{ id: string; author: string; excerpt: string } | null>(
+    null
+  );
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const [showMembers, setShowMembers] = useState(false);
+
+  // Modales
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [newDmOpen, setNewDmOpen] = useState(false);
+  const [addMembersOpen, setAddMembersOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
+  const [modalError, setModalError] = useState("");
+
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (openNewGroupSignal > 0) {
+      setGroupName("");
+      setSelectedFriends([]);
+      setModalError("");
+      setNewGroupOpen(true);
+      onConsumeNewGroupSignal();
+    }
+  }, [openNewGroupSignal, onConsumeNewGroupSignal]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [activeId, messages.length]);
+
+  const active = conversations.find((c) => c.id === activeId) ?? null;
+
+  const filtered = conversations.filter((c) =>
+    c.title.toLowerCase().includes(filter.trim().toLowerCase())
+  );
+  const directs = filtered.filter((c) => c.kind === "direct");
+  const groups = filtered.filter((c) => c.kind === "group");
+
+  const handleSubmit = async () => {
+    if (!active) return;
+    const text = draft.trim();
+    if (!text) return;
+    if (editing) {
+      await onEdit(active.id, editing.id, text);
+      setEditing(null);
+      setDraft("");
+    } else {
+      await onSend(active.id, text, replyTo?.id ?? null);
+      setReplyTo(null);
+      setDraft("");
+    }
+  };
+
+  const toggleFriend = (id: string, checked: boolean) => {
+    setSelectedFriends((prev) => (checked ? [...new Set([...prev, id])] : prev.filter((x) => x !== id)));
+  };
+
+  const renderConversationRow = (conv: ConversationSummary) => {
+    const selected = conv.id === activeId;
+    return (
+      <button
+        key={conv.id}
+        type="button"
+        onClick={() => onSelect(conv.id)}
+        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
+          selected
+            ? "bg-[var(--mp-rail-active)] text-[var(--mp-ink)]"
+            : "text-[var(--mp-ink)] hover:bg-[var(--mp-rail-hover)]"
+        }`}
+      >
+        {conv.kind === "group" ? (
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--mp-canvas)] text-[var(--mp-muted)] ring-1 ring-[var(--mp-hairline)]">
+            <Hash className="h-4 w-4" />
+          </div>
+        ) : (
+          <AvatarWithStatus
+            name={conv.title}
+            initials={conv.initials}
+            size="sm"
+            showStatus
+            online={conv.online}
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`truncate text-[13.5px] ${
+                conv.unread > 0 || selected ? "font-semibold" : "font-medium"
+              }`}
+            >
+              {conv.title}
+            </span>
+            <span className="shrink-0 text-[11px] text-[var(--mp-muted)]">{conv.timestamp}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-[12px] text-[var(--mp-muted)]">
+              {conv.preview || "Aucun message"}
+            </span>
+            {conv.unread > 0 && (
+              <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--mp-signal)] px-1.5 text-[10.5px] font-semibold text-white">
+                {conv.unread}
+              </span>
+            )}
+          </div>
+        </div>
+      </button>
+    );
+  };
+
+  return (
+    <div className="flex h-full w-full overflow-hidden">
+      {/* Colonne des conversations */}
+      <section className="flex w-[268px] shrink-0 flex-col border-r border-[var(--mp-hairline)] bg-[var(--mp-rail)]">
+        <div className="flex items-center justify-between px-3.5 pb-2 pt-4">
+          <h1 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
+            Discussions
+          </h1>
+          <div className="flex items-center gap-0.5">
+            <Button
+              size="sm"
+              isIconOnly
+              variant="ghost"
+              aria-label="Nouveau message privé"
+              onPress={() => setNewDmOpen(true)}
+              className="h-7 w-7 text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
+            >
+              <MessageSquarePlus className="h-4 w-4" />
+            </Button>
+            <Button
+              size="sm"
+              isIconOnly
+              variant="ghost"
+              aria-label="Nouveau groupe"
+              onPress={() => {
+                setGroupName("");
+                setSelectedFriends([]);
+                setModalError("");
+                setNewGroupOpen(true);
+              }}
+              className="h-7 w-7 text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
+            >
+              <Plus className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+
+        <div className="px-3 pb-3">
+          <SearchField value={filter} onChange={setFilter} aria-label="Filtrer les discussions">
+            <SearchField.Group className="h-8 rounded-lg bg-[var(--mp-canvas)]">
+              <SearchField.SearchIcon />
+              <SearchField.Input placeholder="Rechercher…" className="text-[13px]" />
+              <SearchField.ClearButton />
+            </SearchField.Group>
+          </SearchField>
+        </div>
+
+        <div className="mp-scroll flex-1 space-y-4 overflow-y-auto px-2 pb-4">
+          {directs.length > 0 && (
+            <div>
+              <p className="px-2.5 pb-1 text-[11.5px] font-medium text-[var(--mp-muted)]">
+                Messages privés
+              </p>
+              <div className="space-y-0.5">{directs.map(renderConversationRow)}</div>
+            </div>
+          )}
+          {groups.length > 0 && (
+            <div>
+              <p className="px-2.5 pb-1 text-[11.5px] font-medium text-[var(--mp-muted)]">
+                Groupes
+              </p>
+              <div className="space-y-0.5">{groups.map(renderConversationRow)}</div>
+            </div>
+          )}
+          {filtered.length === 0 && (
+            <div className="px-3 py-8 text-center">
+              <p className="text-[13px] text-[var(--mp-muted)]">
+                Aucune discussion pour le moment.
+              </p>
+              <Button size="sm" variant="outline" className="mt-3" onPress={onGoToFriends}>
+                Ajouter un ami
+              </Button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Zone des messages */}
+      <section className="flex min-w-0 flex-1 flex-col bg-[var(--mp-canvas)]">
+        {!active ? (
+          <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
+            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--mp-rail)] text-[var(--mp-muted)]">
+              <MessageSquarePlus className="h-5 w-5" />
+            </div>
+            <h2 className="text-[16px] font-semibold text-[var(--mp-ink)]">
+              Choisissez une discussion
+            </h2>
+            <p className="mt-1 max-w-sm text-[13.5px] text-[var(--mp-muted)]">
+              Ouvrez un message privé avec un ami ou créez un groupe chiffré de bout en bout.
+            </p>
+            <div className="mt-5 flex items-center gap-2">
+              <Button size="sm" onPress={() => setNewGroupOpen(true)}>
+                <Plus className="h-4 w-4" />
+                Nouveau groupe
+              </Button>
+              <Button size="sm" variant="outline" onPress={onGoToFriends}>
+                Voir mes amis
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* En-tête de la discussion */}
+            <header className="flex h-[56px] shrink-0 items-center justify-between gap-4 border-b border-[var(--mp-hairline)] px-5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                {active.kind === "group" ? (
+                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--mp-rail)] text-[var(--mp-muted)]">
+                    <Hash className="h-4 w-4" />
+                  </div>
+                ) : (
+                  <AvatarWithStatus
+                    name={active.title}
+                    initials={active.initials}
+                    size="sm"
+                    showStatus
+                    online={active.online}
+                  />
+                )}
+                <h2 className="truncate text-[15px] font-semibold text-[var(--mp-ink)]">
+                  {active.title}
+                </h2>
+                {active.directLan && (
+                  <Chip size="sm" variant="soft" color="success">
+                    <Wifi className="h-3 w-3" />
+                    LAN direct
+                  </Chip>
+                )}
+                {active.kind === "group" && (
+                  <span className="hidden text-[12px] text-[var(--mp-muted)] sm:inline">
+                    {active.memberCount} membres
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1">
+                {active.kind === "group" && (
+                  <Button
+                    size="sm"
+                    isIconOnly
+                    variant={showMembers ? "secondary" : "ghost"}
+                    aria-label="Membres"
+                    onPress={() => setShowMembers((v) => !v)}
+                    className="h-8 w-8"
+                  >
+                    <Users className="h-4 w-4" />
+                  </Button>
+                )}
+                {active.kind === "group" && (
+                  <Dropdown>
+                    <Button size="sm" isIconOnly variant="ghost" aria-label="Options du groupe" className="h-8 w-8">
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
+                    <Dropdown.Popover>
+                      <Dropdown.Menu
+                        onAction={(key) => {
+                          if (key === "add") {
+                            setSelectedFriends([]);
+                            setModalError("");
+                            setAddMembersOpen(true);
+                          } else if (key === "rename") {
+                            setGroupName(active.title);
+                            setRenameOpen(true);
+                          } else if (key === "leave") {
+                            void onLeaveGroup(active.id);
+                          }
+                        }}
+                      >
+                        <Dropdown.Item id="add" textValue="Ajouter des membres">
+                          <Users className="h-4 w-4" />
+                          <Label>Ajouter des amis</Label>
+                        </Dropdown.Item>
+                        <Dropdown.Item id="rename" textValue="Renommer">
+                          <Pencil className="h-4 w-4" />
+                          <Label>Renommer le groupe</Label>
+                        </Dropdown.Item>
+                        <Dropdown.Item id="leave" textValue="Quitter le groupe" variant="danger">
+                          <LogOut className="h-4 w-4" />
+                          <Label>Quitter le groupe</Label>
+                        </Dropdown.Item>
+                      </Dropdown.Menu>
+                    </Dropdown.Popover>
+                  </Dropdown>
+                )}
+              </div>
+            </header>
+
+            {/* Corps : messages + panneau membres optionnel */}
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              <div className="mp-scroll flex-1 overflow-y-auto px-5 py-4">
+                <div className="mx-auto flex max-w-[820px] flex-col gap-0.5">
+                  {messages.length === 0 && (
+                    <div className="py-12 text-center text-[13.5px] text-[var(--mp-muted)]">
+                      Début de votre échange avec{" "}
+                      <span className="font-medium text-[var(--mp-ink)]">{active.title}</span>.
+                      Tous les messages sont chiffrés de bout en bout.
+                    </div>
+                  )}
+
+                  {messages.map((msg, idx) => {
+                    const prev = messages[idx - 1];
+                    const grouped =
+                      prev &&
+                      prev.authorId === msg.authorId &&
+                      !msg.replyTo &&
+                      !prev.pinned &&
+                      prev.time === msg.time;
+
+                    return (
+                      <article
+                        key={msg.id}
+                        className={`group relative flex gap-3 rounded-lg px-2 py-1 transition-colors hover:bg-[var(--mp-rail)] ${
+                          grouped ? "pt-0.5" : "mt-2.5 pt-1.5"
+                        }`}
+                      >
+                        <div className="w-8 shrink-0">
+                          {!grouped ? (
+                            <AvatarWithStatus
+                              name={msg.authorName}
+                              initials={msg.authorInitials}
+                              size="sm"
+                            />
+                          ) : (
+                            <span className="invisible block pt-0.5 text-center text-[10.5px] text-[var(--mp-muted)] group-hover:visible">
+                              {msg.time}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          {!grouped && (
+                            <div className="mb-0.5 flex items-baseline gap-2">
+                              <span className="text-[13.5px] font-semibold text-[var(--mp-ink)]">
+                                {msg.me ? "Vous" : msg.authorName}
+                              </span>
+                              <span className="text-[11px] text-[var(--mp-muted)]">{msg.time}</span>
+                              {msg.pinned && (
+                                <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--mp-signal)]">
+                                  <Pin className="h-3 w-3" /> Épinglé
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {msg.replyTo && (
+                            <div className="mb-1 flex items-center gap-1.5 border-l-2 border-[var(--mp-hairline)] pl-2 text-[12px] text-[var(--mp-muted)]">
+                              <span className="font-medium text-[var(--mp-ink)]">
+                                {msg.replyTo.author}
+                              </span>
+                              <span className="truncate">{msg.replyTo.excerpt}</span>
+                            </div>
+                          )}
+
+                          {msg.text && (
+                            <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.45] text-[var(--mp-ink)]">
+                              {msg.text}
+                              {msg.edited && (
+                                <span className="ml-1.5 text-[11px] text-[var(--mp-muted)]">
+                                  (modifié)
+                                </span>
+                              )}
+                              {msg.me && (
+                                <span className="ml-1.5 inline-flex align-middle text-[var(--mp-muted)]">
+                                  {msg.status === "read" ? (
+                                    <CheckCheck className="h-3.5 w-3.5 text-[var(--mp-signal)]" />
+                                  ) : msg.status === "delivered" ? (
+                                    <CheckCheck className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Check className="h-3.5 w-3.5" />
+                                  )}
+                                </span>
+                              )}
+                            </p>
+                          )}
+
+                          {msg.attachments.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-2">
+                              {msg.attachments.map((att) => (
+                                <div
+                                  key={att.id}
+                                  className="inline-flex items-center gap-2 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-3 py-1.5 text-[12.5px]"
+                                >
+                                  <FileText className="h-4 w-4 text-[var(--mp-muted)]" />
+                                  <span className="font-medium text-[var(--mp-ink)]">
+                                    {att.name}
+                                  </span>
+                                  <span className="text-[var(--mp-muted)]">{att.size}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {msg.reactions.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {msg.reactions.map((r) => (
+                                <button
+                                  key={r.emoji}
+                                  type="button"
+                                  onClick={() => void onReact(active.id, msg.id, r.emoji)}
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] transition-colors ${
+                                    r.mine
+                                      ? "border-[var(--mp-signal)]/40 bg-[var(--mp-signal-soft)] text-[var(--mp-signal)]"
+                                      : "border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-ink)] hover:bg-[var(--mp-rail-hover)]"
+                                  }`}
+                                >
+                                  <span>{r.emoji}</span>
+                                  <span className="font-medium">{r.count}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Barre d'actions flottante au survol */}
+                        <div className="invisible absolute -top-3 right-2 flex items-center gap-0.5 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-0.5 shadow-sm group-hover:visible">
+                          <Popover>
+                            <Button
+                              size="sm"
+                              isIconOnly
+                              variant="ghost"
+                              className="h-7 w-7 rounded-md text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+                              aria-label="Réagir"
+                            >
+                              <Smile className="h-3.5 w-3.5" />
+                            </Button>
+                            <Popover.Content placement="top" className="p-1.5">
+                              <Popover.Dialog className="flex gap-1 outline-none">
+                                {QUICK_EMOJIS.map((em) => (
+                                  <button
+                                    key={em}
+                                    type="button"
+                                    onClick={() => void onReact(active.id, msg.id, em)}
+                                    className="rounded-md p-1.5 text-[16px] hover:bg-[var(--mp-rail-hover)]"
+                                  >
+                                    {em}
+                                  </button>
+                                ))}
+                              </Popover.Dialog>
+                            </Popover.Content>
+                          </Popover>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReplyTo({
+                                id: msg.id,
+                                author: msg.me ? "Vous" : msg.authorName,
+                                excerpt: msg.text.slice(0, 80) || "Pièce jointe",
+                              })
+                            }
+                            className="rounded-md p-1 text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+                            aria-label="Répondre"
+                          >
+                            <Reply className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onPin(active.id, msg.id, !msg.pinned)}
+                            className="rounded-md p-1 text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+                            aria-label={msg.pinned ? "Désépingler" : "Épingler"}
+                          >
+                            <Pin className="h-3.5 w-3.5" />
+                          </button>
+                          {msg.me && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditing({ id: msg.id, text: msg.text });
+                                  setDraft(msg.text);
+                                }}
+                                className="rounded-md p-1 text-[var(--mp-muted)] hover:bg-[var(--mp-rail-hover)] hover:text-[var(--mp-ink)]"
+                                aria-label="Modifier"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void onDelete(active.id, msg.id)}
+                                className="rounded-md p-1 text-[var(--mp-muted)] hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
+                                aria-label="Supprimer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                  <div ref={endRef} />
+                </div>
+              </div>
+
+              {/* Panneau latéral membres */}
+              {showMembers && active.kind === "group" && (
+                <aside className="mp-scroll w-[220px] shrink-0 overflow-y-auto border-l border-[var(--mp-hairline)] bg-[var(--mp-rail)] p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[12.5px] font-semibold text-[var(--mp-ink)]">
+                      Membres ({active.members.length})
+                    </span>
+                    <Button
+                      size="sm"
+                      isIconOnly
+                      variant="ghost"
+                      aria-label="Ajouter des membres"
+                      onPress={() => {
+                        setSelectedFriends([]);
+                        setAddMembersOpen(true);
+                      }}
+                      className="h-6 w-6"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                  <div className="space-y-1">
+                    {active.members.map((m) => (
+                      <div key={m.id} className="flex items-center gap-2 rounded-md px-1.5 py-1">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            m.online ? "bg-emerald-500" : "bg-zinc-400"
+                          }`}
+                        />
+                        <span className="truncate text-[13px] text-[var(--mp-ink)]">
+                          {m.me ? `${m.name} (vous)` : m.name}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </aside>
+              )}
+            </div>
+
+            {/* Zone de saisie */}
+            <footer className="shrink-0 px-5 pb-4 pt-2">
+              <div className="mx-auto max-w-[820px]">
+                {(replyTo || editing) && (
+                  <div className="mb-1.5 flex items-center justify-between rounded-lg bg-[var(--mp-rail)] px-3 py-1.5 text-[12px] text-[var(--mp-muted)]">
+                    <span className="truncate">
+                      {editing
+                        ? "Modification du message"
+                        : `Réponse à ${replyTo?.author} : ${replyTo?.excerpt}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplyTo(null);
+                        setEditing(null);
+                        setDraft("");
+                      }}
+                      className="ml-2 rounded p-0.5 hover:bg-[var(--mp-rail-hover)]"
+                      aria-label="Annuler"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-end gap-2 rounded-xl border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-2 focus-within:border-[var(--mp-signal)] focus-within:ring-2 focus-within:ring-[var(--mp-signal)]/15">
+                  <Button
+                    size="sm"
+                    isIconOnly
+                    variant="ghost"
+                    aria-label="Joindre un fichier"
+                    onPress={() => void onAttach(active.id, draft)}
+                    className="h-8 w-8 shrink-0 text-[var(--mp-muted)]"
+                  >
+                    <Paperclip className="h-4 w-4" />
+                  </Button>
+
+                  <TextArea
+                    rows={1}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSubmit();
+                      }
+                    }}
+                    placeholder={`Écrire à ${active.title}…`}
+                    className="max-h-36 min-h-[32px] flex-1 resize-none border-0 bg-transparent px-1 py-1 text-[14px] shadow-none outline-none focus:ring-0"
+                  />
+
+                  <Popover>
+                    <Button
+                      size="sm"
+                      isIconOnly
+                      variant="ghost"
+                      aria-label="Insérer un émoji"
+                      className="h-8 w-8 shrink-0 text-[var(--mp-muted)]"
+                    >
+                      <Smile className="h-4 w-4" />
+                    </Button>
+                    <Popover.Content placement="top end" className="p-1.5">
+                      <Popover.Dialog className="flex gap-1 outline-none">
+                        {QUICK_EMOJIS.map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() => setDraft((d) => d + em)}
+                            className="rounded-md p-1.5 text-[16px] hover:bg-[var(--mp-rail-hover)]"
+                          >
+                            {em}
+                          </button>
+                        ))}
+                      </Popover.Dialog>
+                    </Popover.Content>
+                  </Popover>
+
+                  <Button
+                    size="sm"
+                    isIconOnly
+                    aria-label="Envoyer"
+                    isDisabled={!draft.trim()}
+                    onPress={() => void handleSubmit()}
+                    className="h-8 w-8 shrink-0"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            </footer>
+          </>
+        )}
+      </section>
+
+      {/* Modale : Nouveau message privé */}
+      <Modal isOpen={newDmOpen} onOpenChange={setNewDmOpen}>
+        <Modal.Backdrop>
+          <Modal.Container>
+            <Modal.Dialog className="sm:max-w-[400px]">
+              <Modal.CloseTrigger />
+              <Modal.Header>
+                <Modal.Heading>Nouveau message privé</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body>
+                {friends.length === 0 ? (
+                  <p className="text-[13px] text-[var(--mp-muted)]">
+                    Ajoutez d'abord un ami dans l'onglet Amis pour ouvrir une discussion.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--mp-hairline)]">
+                    {friends.map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={async () => {
+                          setNewDmOpen(false);
+                          await onOpenFriend(f.id);
+                        }}
+                        className="flex w-full items-center gap-3 py-2.5 text-left hover:bg-[var(--mp-rail)]"
+                      >
+                        <AvatarWithStatus
+                          name={f.displayName}
+                          initials={f.initials}
+                          src={f.avatarUrl || null}
+                          size="sm"
+                          showStatus
+                          online={f.online}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[13.5px] font-medium text-[var(--mp-ink)]">
+                            {f.displayName}
+                          </p>
+                          <p className="truncate text-[12px] text-[var(--mp-muted)]">
+                            @{f.username}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </Modal.Body>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
+
+      {/* Modale : Nouveau groupe */}
+      <Modal isOpen={newGroupOpen} onOpenChange={setNewGroupOpen}>
+        <Modal.Backdrop>
+          <Modal.Container>
+            <Modal.Dialog className="sm:max-w-[440px]">
+              <Modal.CloseTrigger />
+              <Modal.Header>
+                <Modal.Heading>Nouveau groupe</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body className="space-y-4">
+                <TextField value={groupName} onChange={setGroupName} name="group-name">
+                  <Label>Nom du groupe</Label>
+                  <Input placeholder="Ex. Équipe design, Week-end…" />
+                </TextField>
+                <div>
+                  <p className="mb-2 text-[13px] font-medium text-[var(--mp-ink)]">
+                    Inviter des amis
+                  </p>
+                  {friends.length === 0 ? (
+                    <p className="text-[13px] text-[var(--mp-muted)]">
+                      Ajoutez d'abord des amis dans l'onglet Amis.
+                    </p>
+                  ) : (
+                    <div className="max-h-56 space-y-2 overflow-y-auto">
+                      {friends.map((f) => (
+                        <Checkbox
+                          key={f.id}
+                          isSelected={selectedFriends.includes(f.id)}
+                          onChange={(checked) => toggleFriend(f.id, checked)}
+                        >
+                          <Checkbox.Content>
+                            <Checkbox.Control>
+                              <Checkbox.Indicator />
+                            </Checkbox.Control>
+                            {f.displayName} (@{f.username})
+                          </Checkbox.Content>
+                        </Checkbox>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {modalError && <p className="text-[12.5px] text-rose-600">{modalError}</p>}
+              </Modal.Body>
+              <Modal.Footer>
+                <Button variant="ghost" onPress={() => setNewGroupOpen(false)}>
+                  Annuler
+                </Button>
+                <Button
+                  isDisabled={!groupName.trim() || selectedFriends.length === 0}
+                  onPress={async () => {
+                    try {
+                      await onCreateGroup(groupName.trim(), selectedFriends);
+                      setNewGroupOpen(false);
+                    } catch (e) {
+                      setModalError(e instanceof Error ? e.message : "Création impossible");
+                    }
+                  }}
+                >
+                  Créer le groupe
+                </Button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
+
+      {/* Modale : Ajouter des amis au groupe */}
+      <Modal isOpen={addMembersOpen} onOpenChange={setAddMembersOpen}>
+        <Modal.Backdrop>
+          <Modal.Container>
+            <Modal.Dialog className="sm:max-w-[420px]">
+              <Modal.CloseTrigger />
+              <Modal.Header>
+                <Modal.Heading>Ajouter des membres</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body className="space-y-2">
+                {friends.map((f) => (
+                  <Checkbox
+                    key={f.id}
+                    isSelected={selectedFriends.includes(f.id)}
+                    onChange={(checked) => toggleFriend(f.id, checked)}
+                  >
+                    <Checkbox.Content>
+                      <Checkbox.Control>
+                        <Checkbox.Indicator />
+                      </Checkbox.Control>
+                      {f.displayName} (@{f.username})
+                    </Checkbox.Content>
+                  </Checkbox>
+                ))}
+                {modalError && <p className="text-[12.5px] text-rose-600">{modalError}</p>}
+              </Modal.Body>
+              <Modal.Footer>
+                <Button variant="ghost" onPress={() => setAddMembersOpen(false)}>
+                  Annuler
+                </Button>
+                <Button
+                  isDisabled={!active || selectedFriends.length === 0}
+                  onPress={async () => {
+                    if (!active) return;
+                    try {
+                      await onAddMembers(active.id, selectedFriends);
+                      setAddMembersOpen(false);
+                    } catch (e) {
+                      setModalError(e instanceof Error ? e.message : "Ajout impossible");
+                    }
+                  }}
+                >
+                  Ajouter
+                </Button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
+
+      {/* Modale : Renommer */}
+      <Modal isOpen={renameOpen} onOpenChange={setRenameOpen}>
+        <Modal.Backdrop>
+          <Modal.Container>
+            <Modal.Dialog className="sm:max-w-[380px]">
+              <Modal.CloseTrigger />
+              <Modal.Header>
+                <Modal.Heading>Renommer le groupe</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body>
+                <TextField value={groupName} onChange={setGroupName} name="rename-group">
+                  <Label>Nouveau nom</Label>
+                  <Input />
+                </TextField>
+              </Modal.Body>
+              <Modal.Footer>
+                <Button variant="ghost" onPress={() => setRenameOpen(false)}>
+                  Annuler
+                </Button>
+                <Button
+                  isDisabled={!active || !groupName.trim()}
+                  onPress={async () => {
+                    if (!active) return;
+                    await onRenameGroup(active.id, groupName.trim());
+                    setRenameOpen(false);
+                  }}
+                >
+                  Enregistrer
+                </Button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
+    </div>
+  );
+}

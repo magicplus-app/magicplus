@@ -1,0 +1,87 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+#[cfg(target_os = "windows")]
+mod windows_fix;
+
+use magicplus_core::{Config, Engine};
+use std::time::Duration;
+use tauri::{Emitter, Manager};
+
+fn main() {
+    let engine = Engine::start(Config::for_app()).expect("démarrage du moteur MagicPlus");
+    let bg_engine = engine.clone();
+    let shutdown_engine = engine.clone();
+
+    let app = tauri::Builder::default()
+        .manage(engine)
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let mut last_chat_rev = 0_u64;
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(150));
+                let dirty = bg_engine.take_dirty();
+                let chat_rev = bg_engine.chat_revision();
+                if dirty || chat_rev != last_chat_rev {
+                    last_chat_rev = chat_rev;
+                    let _ = handle.emit("magicplus://dirty", ());
+                }
+            });
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            #[cfg(target_os = "windows")]
+            windows_fix::install(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_snapshot,
+            commands::login_discord,
+            commands::logout_account,
+            commands::refresh_network,
+            commands::trust_peer,
+            commands::forget_peer,
+            commands::set_alias,
+            commands::add_manual_address,
+            commands::remove_manual_address,
+            commands::allow_firewall,
+            commands::search_users,
+            commands::send_friend_request,
+            commands::answer_friend_request,
+            commands::remove_friend,
+            commands::get_messages,
+            commands::open_friend_chat,
+            commands::open_direct_peer,
+            commands::create_group,
+            commands::add_members,
+            commands::rename_group,
+            commands::leave_group,
+            commands::send_message,
+            commands::edit_message,
+            commands::delete_message,
+            commands::toggle_reaction,
+            commands::pin_message,
+            commands::mark_read,
+            commands::attach_and_send,
+            commands::pick_and_send_files,
+            commands::cancel_transfer,
+            commands::open_path,
+            commands::remove_received,
+            commands::send_clipboard,
+            commands::paste_received,
+            commands::copy_text,
+            commands::set_presence,
+            commands::update_settings,
+            commands::save_profile,
+            commands::choose_receive_folder,
+        ])
+        .build(tauri::generate_context!())
+        .expect("construction de MagicPlus Desktop");
+
+    app.run(move |_handle, event| {
+        if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+            shutdown_engine.shutdown();
+        }
+    });
+}

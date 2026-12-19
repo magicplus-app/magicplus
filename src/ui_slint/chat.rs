@@ -1008,7 +1008,13 @@ impl Chat {
 
     /// Ouvre la discussion avec un appareil associé (menu + ou page Appareils).
     pub fn chat_with(&self, peer: &str) {
-        match self.engine.open_direct(peer) {
+        let is_friend = self.engine.social_snapshot().friends.iter().any(|f| f.id == peer || f.username.eq_ignore_ascii_case(peer));
+        let opened = if is_friend {
+            self.engine.open_friend_chat(peer)
+        } else {
+            self.engine.open_direct(peer)
+        };
+        match opened {
             Ok(conversation) => {
                 if let Some(ui) = self.ui() {
                     ui.set_page(CHAT_PAGE);
@@ -1254,16 +1260,33 @@ impl Chat {
 
     /// Prépare les cases à cocher : les appareils associés, sauf ceux de `exclude`.
     fn set_choices(&self, data: &ChatData, exclude: &[String]) -> bool {
-        let candidates: Vec<(String, String)> = self
-            .engine
-            .snapshot()
-            .peers
-            .into_iter()
-            .filter(|p| p.trusted && !exclude.contains(&p.id))
-            .map(|p| (p.id, p.name))
-            .collect();
+        let mut candidates: Vec<(String, String)> = Vec::new();
+        let mut covered_devices = std::collections::HashSet::new();
+        // Priorité aux amis (compte unifié) : un seul choix lisible par ami (ses appareils sont ajoutés automatiquement).
+        for friend in self.engine.social_snapshot().friends {
+            if friend.devices.is_empty() {
+                continue;
+            }
+            let already_all = friend.devices.iter().all(|d| exclude.contains(&d.id));
+            if already_all {
+                for d in &friend.devices {
+                    covered_devices.insert(d.id.clone());
+                }
+                continue;
+            }
+            for d in &friend.devices {
+                covered_devices.insert(d.id.clone());
+            }
+            candidates.push((friend.id.clone(), format!("{} (@{})", friend.label(), friend.username)));
+        }
+        // Appareils associés directement non rattachés à un ami.
+        for peer in self.engine.snapshot().peers {
+            if peer.trusted && !exclude.contains(&peer.id) && !covered_devices.contains(&peer.id) {
+                candidates.push((peer.id, peer.name));
+            }
+        }
         if candidates.is_empty() {
-            self.status("Aucun autre appareil associé : associez-en un dans la page Appareils");
+            self.status("Ajoutez d'abord un ami dans l'onglet Amis pour créer un groupe");
             return false;
         }
         let items: Vec<ChoiceItem> =
@@ -1275,7 +1298,7 @@ impl Chat {
         true
     }
 
-    fn new_group(&self) {
+    pub fn new_group(&self) {
         let Some(ui) = self.ui() else { return };
         let data = ui.global::<ChatData>();
         if self.set_choices(&data, &[]) {
@@ -1284,7 +1307,7 @@ impl Chat {
                 &data,
                 1,
                 "Nouveau groupe",
-                "Choisissez des appareils que vous avez associés. MagicPlus présente leurs clés aux autres membres : ils pourront se parler dans ce groupe sans s'associer entre eux.",
+                "Choisissez les amis à inviter. Le groupe est chiffré de bout en bout et synchronisé sur tous leurs appareils.",
             );
         }
     }
@@ -1295,7 +1318,7 @@ impl Chat {
         let existing: Vec<String> =
             self.state.borrow().conversation.as_ref().map(|c| c.members.iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
         if self.set_choices(&data, &existing) {
-            self.open_dialog(&data, 2, "Ajouter des membres", "Les nouveaux membres reçoivent l'historique du groupe et les clés des autres membres.");
+            self.open_dialog(&data, 2, "Ajouter des membres", "Les amis choisis recevront l'historique du groupe sur tous leurs appareils.");
         }
     }
 
@@ -1335,12 +1358,12 @@ impl Chat {
             (st.current.clone().unwrap_or_default(), chosen, st.delete_target.clone())
         };
         let result = match data.get_dialog() {
-            1 => self.engine.create_group(&name, &chosen).map(|id| {
+            1 => self.engine.create_friend_group(&name, &chosen).map(|id| {
                 data.set_dialog(0);
                 self.open_conversation(&id);
             }),
-            2 if chosen.is_empty() => Err(anyhow::anyhow!("choisissez au moins un appareil")),
-            2 => self.engine.add_group_members(&conversation, &chosen),
+            2 if chosen.is_empty() => Err(anyhow::anyhow!("choisissez au moins un ami")),
+            2 => self.engine.add_friends_to_group(&conversation, &chosen),
             3 => self.engine.rename_group(&conversation, &name),
             4 => match target {
                 Some(message) => self.engine.delete_chat(&conversation, &message),
