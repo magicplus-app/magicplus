@@ -9,14 +9,13 @@
 //!   résultat dès que l'utilisateur a validé dans son navigateur.
 //! - `POST /v1/auth/discord/logout` (session d'appareil) : délie l'appareil du compte Discord.
 
-use crate::{now_ms, random_hex, ApiError, ApiResult, Relay};
+use crate::{db::DbVal, now_ms, random_hex, ApiError, ApiResult, Relay};
 use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     Json,
 };
-use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::Arc,
@@ -128,28 +127,28 @@ p{{margin:0;color:#b5bac1;font-size:14px;line-height:1.5}}
     ))
 }
 
-fn devices_for(relay: &Relay, discord_id: &str) -> (Vec<String>, Vec<DiscordDeviceDetail>) {
-    let db = relay.db();
-    let Ok(mut stmt) = db.prepare(
-        "SELECT d.id, d.public_key, d.name, d.platform
-         FROM discord_account_devices dad
-         JOIN devices d ON d.id = dad.device
-         WHERE dad.discord_id = ?1
-         ORDER BY dad.linked_at",
-    ) else {
-        return (Vec::new(), Vec::new());
-    };
-    let details: Vec<DiscordDeviceDetail> = match stmt.query_map(params![discord_id], |r| {
-        Ok(DiscordDeviceDetail {
-            id: r.get(0)?,
-            public_key: r.get(1)?,
-            name: r.get(2)?,
-            platform: r.get(3)?,
+async fn devices_for(relay: &Relay, discord_id: &str) -> (Vec<String>, Vec<DiscordDeviceDetail>) {
+    let rows = relay
+        .db
+        .query_all(
+            "SELECT d.id, d.public_key, d.name, d.platform
+             FROM discord_account_devices dad
+             JOIN devices d ON d.id = dad.device
+             WHERE dad.discord_id = ?1
+             ORDER BY dad.linked_at",
+            &[DbVal::from(discord_id)],
+        )
+        .await
+        .unwrap_or_default();
+    let details: Vec<DiscordDeviceDetail> = rows
+        .into_iter()
+        .map(|r| DiscordDeviceDetail {
+            id: r.text(0),
+            public_key: r.text(1),
+            name: r.text(2),
+            platform: r.text(3),
         })
-    }) {
-        Ok(iter) => iter.filter_map(Result::ok).collect(),
-        Err(_) => Vec::new(),
-    };
+        .collect();
     let ids = details.iter().map(|d| d.id.clone()).collect();
     (ids, details)
 }
@@ -306,9 +305,9 @@ pub async fn callback(State(relay): State<Arc<Relay>>, Query(query): Query<Callb
             .map(|h| format!("https://cdn.discordapp.com/avatars/{}/{h}.png?size=256", me.id))
             .unwrap_or_default();
         let now = now_ms();
-        {
-            let db = relay.db();
-            db.execute(
+        relay
+            .db
+            .execute(
                 "INSERT INTO discord_accounts (discord_id, username, display_name, avatar_url, created, last_login)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?5)
                  ON CONFLICT(discord_id) DO UPDATE SET
@@ -316,18 +315,31 @@ pub async fn callback(State(relay): State<Arc<Relay>>, Query(query): Query<Callb
                      display_name = excluded.display_name,
                      avatar_url = excluded.avatar_url,
                      last_login = excluded.last_login",
-                params![me.id, me.username, display_name, avatar_url, now],
-            )?;
-            if device_id != "web" {
-                db.execute(
+                &[
+                    DbVal::from(me.id.as_str()),
+                    DbVal::from(me.username.as_str()),
+                    DbVal::from(display_name.as_str()),
+                    DbVal::from(avatar_url.as_str()),
+                    DbVal::from(now),
+                ],
+            )
+            .await?;
+        if device_id != "web" {
+            relay
+                .db
+                .execute(
                     "INSERT INTO discord_account_devices (device, discord_id, linked_at)
                      VALUES (?1, ?2, ?3)
                      ON CONFLICT(device) DO UPDATE SET discord_id = excluded.discord_id, linked_at = excluded.linked_at",
-                    params![device_id, me.id, now],
-                )?;
-            }
+                    &[
+                        DbVal::from(device_id.as_str()),
+                        DbVal::from(me.id.as_str()),
+                        DbVal::from(now),
+                    ],
+                )
+                .await?;
         }
-        let (devices, device_details) = devices_for(&relay, &me.id);
+        let (devices, device_details) = devices_for(&relay, &me.id).await;
         Ok(DiscordUserInfo { discord_id: me.id, username: me.username, display_name, avatar_url, devices, device_details })
     })()
     .await;
@@ -395,21 +407,21 @@ pub async fn status(
 
 pub async fn me(State(relay): State<Arc<Relay>>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
     let device_id = relay.device(&headers)?;
-    let row: Option<(String, String, String, String)> = relay
-        .db()
-        .query_row(
+    let row = relay
+        .db
+        .query_opt(
             "SELECT a.discord_id, a.username, a.display_name, a.avatar_url
              FROM discord_account_devices d
              JOIN discord_accounts a ON a.discord_id = d.discord_id
              WHERE d.device = ?1",
-            params![device_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            &[DbVal::from(device_id.as_str())],
         )
-        .optional()?;
-    let Some((discord_id, username, display_name, avatar_url)) = row else {
+        .await?;
+    let Some(r) = row else {
         return Ok(Json(serde_json::json!({ "linked": false })));
     };
-    let (devices, device_details) = devices_for(&relay, &discord_id);
+    let (discord_id, username, display_name, avatar_url) = (r.text(0), r.text(1), r.text(2), r.text(3));
+    let (devices, device_details) = devices_for(&relay, &discord_id).await;
     Ok(Json(serde_json::json!({
         "linked": true,
         "account": DiscordUserInfo { discord_id, username, display_name, avatar_url, devices, device_details }
@@ -418,6 +430,9 @@ pub async fn me(State(relay): State<Arc<Relay>>, headers: HeaderMap) -> ApiResul
 
 pub async fn logout(State(relay): State<Arc<Relay>>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
     let device_id = relay.device(&headers)?;
-    relay.db().execute("DELETE FROM discord_account_devices WHERE device = ?1", params![device_id])?;
+    relay
+        .db
+        .execute("DELETE FROM discord_account_devices WHERE device = ?1", &[DbVal::from(device_id.as_str())])
+        .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }

@@ -11,6 +11,7 @@
 //!   manuelle (`BLOB_DAYS = 0`).
 
 pub mod accounts;
+pub mod db;
 pub mod discord;
 pub mod profile;
 pub mod s3;
@@ -29,9 +30,9 @@ use crypto_box::{
     aead::{Aead, OsRng},
     Nonce, PublicKey, SalsaBox, SecretKey,
 };
-use rand::RngCore;
+use db::{Db, DbVal, StoreMsgError, TxStmt};
 use discord::{DiscordConfig, DiscordFlow};
-use rusqlite::{params, Connection, OptionalExtension};
+use rand::RngCore;
 use s3::{S3Client, S3Config};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -69,6 +70,8 @@ pub struct RelayConfig {
     pub max_storage_bytes: i64,
     pub max_pending_bytes: i64,
     pub max_pending_messages: i64,
+    pub database_url: Option<String>,
+    pub db_max_connections: u32,
     pub s3: Option<S3Config>,
     pub discord: Option<DiscordConfig>,
 }
@@ -81,6 +84,8 @@ impl Default for RelayConfig {
             max_storage_bytes: MAX_STORAGE_BYTES,
             max_pending_bytes: MAX_PENDING_BYTES,
             max_pending_messages: MAX_PENDING_MESSAGES,
+            database_url: None,
+            db_max_connections: 16,
             s3: None,
             discord: None,
         }
@@ -92,12 +97,24 @@ impl RelayConfig {
         fn env_i64(key: &str, default: i64) -> i64 {
             std::env::var(key).ok().and_then(|v| v.trim().parse::<i64>().ok()).filter(|&v| v >= 0).unwrap_or(default)
         }
+        let database_url = std::env::var("DATABASE_URL")
+            .ok()
+            .or_else(|| std::env::var("MAGICPLUS_RELAIS_DATABASE_URL").ok())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let db_max_connections = std::env::var("MAGICPLUS_RELAIS_DB_MAX_CONNS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(16);
         Self {
             message_days: env_i64("MAGICPLUS_RELAIS_MESSAGE_DAYS", MESSAGE_DAYS),
             blob_days: env_i64("MAGICPLUS_RELAIS_BLOB_DAYS", BLOB_DAYS),
             max_storage_bytes: env_i64("MAGICPLUS_RELAIS_MAX_STORAGE_BYTES", MAX_STORAGE_BYTES),
             max_pending_bytes: env_i64("MAGICPLUS_RELAIS_MAX_PENDING_BYTES", MAX_PENDING_BYTES),
             max_pending_messages: env_i64("MAGICPLUS_RELAIS_MAX_PENDING_MESSAGES", MAX_PENDING_MESSAGES),
+            database_url,
+            db_max_connections,
             s3: S3Config::from_env(),
             discord: DiscordConfig::from_env(),
         }
@@ -127,15 +144,6 @@ fn decode_key(value: &str) -> Option<PublicKey> {
     Some(PublicKey::from(bytes))
 }
 
-fn ensure_column(db: &Connection, table: &str, column: &str, definition: &str) -> anyhow::Result<()> {
-    let mut stmt = db.prepare(&format!("PRAGMA table_info({table})"))?;
-    let exists = stmt.query_map([], |row| row.get::<_, String>(1))?.filter_map(Result::ok).any(|name| name == column);
-    if !exists {
-        db.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"), [])?;
-    }
-    Ok(())
-}
-
 // ------------------------------------------------------------------ erreurs
 
 #[derive(Debug)]
@@ -160,8 +168,8 @@ impl IntoResponse for ApiError {
     }
 }
 
-impl From<rusqlite::Error> for ApiError {
-    fn from(error: rusqlite::Error) -> Self {
+impl From<anyhow::Error> for ApiError {
+    fn from(error: anyhow::Error) -> Self {
         tracing::error!("base de données : {error}");
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "erreur interne")
     }
@@ -179,7 +187,7 @@ type ApiResult<T> = Result<T, ApiError>;
 // ------------------------------------------------------------------ état
 
 pub struct Relay {
-    db: Mutex<Connection>,
+    db: Db,
     blobs: PathBuf,
     secret: SecretKey,
     config: RelayConfig,
@@ -207,73 +215,71 @@ impl Drop for UploadGuard<'_> {
     }
 }
 
+fn load_or_create_secret(dir: &FsPath) -> anyhow::Result<SecretKey> {
+    std::fs::create_dir_all(dir.join("blobs"))?;
+    let key_path = dir.join("cle-relais");
+    let secret = match std::fs::read(&key_path) {
+        Ok(bytes) => SecretKey::from(<[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| anyhow::anyhow!("clé du relais abîmée"))?),
+        Err(_) => {
+            let secret = SecretKey::generate(&mut OsRng);
+            std::fs::write(&key_path, secret.to_bytes())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))?;
+            }
+            secret
+        }
+    };
+    Ok(secret)
+}
+
 impl Relay {
-    /// Ouvre (ou crée) le relais dans `dir` avec la configuration par défaut (stockage local).
+    /// Ouvre (ou crée) le relais dans `dir` avec la configuration par défaut (SQLite local).
     pub fn open(dir: &FsPath) -> anyhow::Result<Arc<Self>> {
         Self::open_with_config(dir, RelayConfig::default())
     }
 
-    /// Ouvre (ou crée) le relais dans `dir` avec une configuration explicite (S3, rétention…).
+    /// Ouvre (ou crée) le relais en mode synchrone (SQLite local uniquement ; tests et `spawn_local`).
     pub fn open_with_config(dir: &FsPath, config: RelayConfig) -> anyhow::Result<Arc<Self>> {
-        std::fs::create_dir_all(dir.join("blobs"))?;
-        let key_path = dir.join("cle-relais");
-        let secret = match std::fs::read(&key_path) {
-            Ok(bytes) => SecretKey::from(<[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| anyhow::anyhow!("clé du relais abîmée"))?),
-            Err(_) => {
-                let secret = SecretKey::generate(&mut OsRng);
-                std::fs::write(&key_path, secret.to_bytes())?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))?;
-                }
-                secret
-            }
-        };
+        if config.database_url.is_some() {
+            anyhow::bail!("DATABASE_URL est défini : utilisez Relay::open_with_config_async pour PostgreSQL");
+        }
+        let secret = load_or_create_secret(dir)?;
         let s3 = match config.s3.clone() {
             Some(s3_cfg) => Some(S3Client::new(s3_cfg)?),
             None => None,
         };
-        let db = Connection::open(dir.join("relais.db"))?;
-        db.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA foreign_keys = ON;
-             CREATE TABLE IF NOT EXISTS devices (
-                 id TEXT PRIMARY KEY, public_key TEXT NOT NULL, created INTEGER NOT NULL, last_seen INTEGER NOT NULL);
-             CREATE TABLE IF NOT EXISTS messages (
-                 id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, sender TEXT NOT NULL,
-                 sent_ms INTEGER NOT NULL, payload BLOB NOT NULL);
-             CREATE INDEX IF NOT EXISTS messages_recipient ON messages (recipient, id);
-             CREATE TABLE IF NOT EXISTS blobs (
-                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, size INTEGER NOT NULL, received INTEGER NOT NULL,
-                 next_part INTEGER NOT NULL, complete INTEGER NOT NULL, created INTEGER NOT NULL);
-             CREATE TABLE IF NOT EXISTS blob_readers (
-                 blob TEXT NOT NULL REFERENCES blobs (id) ON DELETE CASCADE, device TEXT NOT NULL,
-                 PRIMARY KEY (blob, device));
-             CREATE TABLE IF NOT EXISTS blob_parts (
-                 blob TEXT NOT NULL REFERENCES blobs (id) ON DELETE CASCADE,
-                 part_number INTEGER NOT NULL, etag TEXT NOT NULL,
-                 PRIMARY KEY (blob, part_number));",
-        )?;
-        // Migrations idempotentes pour les bases existantes.
-        ensure_column(&db, "messages", "acked", "INTEGER NOT NULL DEFAULT 0")?;
-        ensure_column(&db, "messages", "size", "INTEGER NOT NULL DEFAULT 0")?;
-        ensure_column(&db, "messages", "s3_key", "TEXT")?;
-        ensure_column(&db, "blobs", "s3_key", "TEXT")?;
-        ensure_column(&db, "blobs", "s3_upload_id", "TEXT")?;
-        ensure_column(&db, "devices", "name", "TEXT NOT NULL DEFAULT ''")?;
-        ensure_column(&db, "devices", "platform", "TEXT NOT NULL DEFAULT ''")?;
-        db.execute_batch(
-            "CREATE INDEX IF NOT EXISTS messages_recipient_acked ON messages (recipient, acked, id);
-             CREATE INDEX IF NOT EXISTS messages_sender ON messages (sender, id);",
-        )?;
-        db.execute_batch(accounts::SCHEMA)?;
-        db.execute_batch(discord::SCHEMA)?;
-        db.execute_batch(profile::SCHEMA)?;
-        profile::migrate(&db)?;
-        db.execute_batch(social::SCHEMA)?;
+        let db = Db::open_sqlite(&dir.join("relais.db"))?;
         Ok(Arc::new(Self {
-            db: Mutex::new(db),
+            db,
+            blobs: dir.join("blobs"),
+            secret,
+            config,
+            s3,
+            challenges: Mutex::default(),
+            sessions: Mutex::default(),
+            waiters: Mutex::default(),
+            failures: Mutex::default(),
+            uploading: Mutex::default(),
+            discord_flows: Mutex::default(),
+        }))
+    }
+
+    /// Ouvre (ou crée) le relais en mode asynchrone (PostgreSQL si `config.database_url` est défini,
+    /// sinon fallback SQLite local).
+    pub async fn open_with_config_async(dir: &FsPath, config: RelayConfig) -> anyhow::Result<Arc<Self>> {
+        let secret = load_or_create_secret(dir)?;
+        let s3 = match config.s3.clone() {
+            Some(s3_cfg) => Some(S3Client::new(s3_cfg)?),
+            None => None,
+        };
+        let db = match config.database_url.as_deref() {
+            Some(url) => Db::connect_postgres(url, config.db_max_connections).await?,
+            None => Db::open_sqlite(&dir.join("relais.db"))?,
+        };
+        Ok(Arc::new(Self {
+            db,
             blobs: dir.join("blobs"),
             secret,
             config,
@@ -291,6 +297,10 @@ impl Relay {
         self.secret.public_key()
     }
 
+    pub fn database_kind(&self) -> &'static str {
+        self.db.kind()
+    }
+
     pub fn storage_kind(&self) -> &'static str {
         if self.s3.is_some() {
             "s3"
@@ -301,10 +311,6 @@ impl Relay {
 
     pub fn s3_bucket(&self) -> Option<&str> {
         self.s3.as_ref().map(|s| s.bucket())
-    }
-
-    fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.db.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     fn waiter(&self, device: &str) -> Arc<Notify> {
@@ -332,43 +338,44 @@ impl Relay {
         let now = now_ms();
         let mut msg_s3_keys = Vec::new();
         let mut blob_cleanup: Vec<(String, Option<String>, Option<String>)> = Vec::new();
-        {
-            let db = self.db();
-            if self.config.message_days > 0 {
-                let cutoff = now - self.config.message_days * 86_400_000;
-                let mut stmt = db.prepare("SELECT id, s3_key FROM messages WHERE sent_ms < ?1")?;
-                let rows = stmt
-                    .query_map(params![cutoff], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                for (id, key) in rows {
-                    db.execute("DELETE FROM messages WHERE id = ?1", params![id])?;
-                    if let Some(k) = key {
-                        msg_s3_keys.push(k);
-                    }
+        if self.config.message_days > 0 {
+            let cutoff = now - self.config.message_days * 86_400_000;
+            let rows = self
+                .db
+                .query_all("SELECT id, s3_key FROM messages WHERE sent_ms < ?1", &[DbVal::from(cutoff)])
+                .await?;
+            for r in rows {
+                let id = r.int(0);
+                let key = r.opt_text(1);
+                self.db.execute("DELETE FROM messages WHERE id = ?1", &[DbVal::from(id)]).await?;
+                if let Some(k) = key {
+                    msg_s3_keys.push(k);
                 }
             }
-            let incomplete_cutoff = now - 86_400_000;
-            let mut stmt = if self.config.blob_days > 0 {
-                db.prepare("SELECT id, s3_key, s3_upload_id FROM blobs WHERE created < ?1 OR (complete = 0 AND created < ?2)")?
-            } else {
-                db.prepare("SELECT id, s3_key, s3_upload_id FROM blobs WHERE complete = 0 AND created < ?1")?
-            };
-            let rows = if self.config.blob_days > 0 {
-                let blob_cutoff = now - self.config.blob_days * 86_400_000;
-                stmt.query_map(params![blob_cutoff, incomplete_cutoff], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-            } else {
-                stmt.query_map(params![incomplete_cutoff], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-            };
-            for (id, key, upload_id) in rows {
-                db.execute("DELETE FROM blobs WHERE id = ?1", params![id])?;
-                blob_cleanup.push((id, key, upload_id));
-            }
+        }
+        let incomplete_cutoff = now - 86_400_000;
+        let rows = if self.config.blob_days > 0 {
+            let blob_cutoff = now - self.config.blob_days * 86_400_000;
+            self.db
+                .query_all(
+                    "SELECT id, s3_key, s3_upload_id FROM blobs WHERE created < ?1 OR (complete = 0 AND created < ?2)",
+                    &[DbVal::from(blob_cutoff), DbVal::from(incomplete_cutoff)],
+                )
+                .await?
+        } else {
+            self.db
+                .query_all(
+                    "SELECT id, s3_key, s3_upload_id FROM blobs WHERE complete = 0 AND created < ?1",
+                    &[DbVal::from(incomplete_cutoff)],
+                )
+                .await?
+        };
+        for r in rows {
+            let id = r.text(0);
+            let key = r.opt_text(1);
+            let upload_id = r.opt_text(2);
+            self.db.execute("DELETE FROM blobs WHERE id = ?1", &[DbVal::from(id.as_str())]).await?;
+            blob_cleanup.push((id, key, upload_id));
         }
         if let Some(s3) = &self.s3 {
             for key in msg_s3_keys {
@@ -508,6 +515,7 @@ struct Info {
     max_blob_bytes: u64,
     message_days: i64,
     blob_days: i64,
+    database: &'static str,
     storage: &'static str,
     retention: &'static str,
     #[serde(rename = "discordOAuth")]
@@ -528,6 +536,7 @@ async fn info(State(relay): State<Arc<Relay>>) -> Json<Info> {
         max_blob_bytes: MAX_BLOB_BYTES,
         message_days: relay.config.message_days,
         blob_days: relay.config.blob_days,
+        database: relay.database_kind(),
         storage: relay.storage_kind(),
         retention,
         discord_oauth: relay.config.discord.is_some(),
@@ -591,24 +600,37 @@ async fn session(State(relay): State<Arc<Relay>>, Json(request): Json<SessionReq
     if plain != proof_plaintext(&expected, &request.device_id) {
         return Err(refused());
     }
-    {
-        let db = relay.db();
-        let known: Option<String> =
-            db.query_row("SELECT public_key FROM devices WHERE id = ?1", params![request.device_id], |row| row.get(0)).optional()?;
-        let key = B64.encode(public.as_bytes());
-        match known {
-            Some(stored) if stored != key => {
-                return Err(ApiError::new(StatusCode::CONFLICT, "cet identifiant appartient à une autre clé"));
-            }
-            Some(_) => {
-                db.execute("UPDATE devices SET last_seen = ?2 WHERE id = ?1", params![request.device_id, now_ms()])?;
-            }
-            None => {
-                db.execute(
+    let known = relay
+        .db
+        .query_opt("SELECT public_key FROM devices WHERE id = ?1", &[DbVal::from(request.device_id.as_str())])
+        .await?
+        .map(|r| r.text(0));
+    let key = B64.encode(public.as_bytes());
+    match known {
+        Some(stored) if stored != key => {
+            return Err(ApiError::new(StatusCode::CONFLICT, "cet identifiant appartient à une autre clé"));
+        }
+        Some(_) => {
+            relay
+                .db
+                .execute(
+                    "UPDATE devices SET last_seen = ?2 WHERE id = ?1",
+                    &[DbVal::from(request.device_id.as_str()), DbVal::from(now_ms())],
+                )
+                .await?;
+        }
+        None => {
+            relay
+                .db
+                .execute(
                     "INSERT INTO devices (id, public_key, created, last_seen) VALUES (?1, ?2, ?3, ?3)",
-                    params![request.device_id, key, now_ms()],
-                )?;
-            }
+                    &[
+                        DbVal::from(request.device_id.as_str()),
+                        DbVal::from(key.as_str()),
+                        DbVal::from(now_ms()),
+                    ],
+                )
+                .await?;
         }
     }
     let token = random_hex(32);
@@ -650,7 +672,7 @@ async fn send_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json
         decoded.push((message.to.clone(), payload));
     }
     let now = now_ms();
-    // Si S3 est configuré, les paquets chiffrés sont enregistrés dans S3 (Garage) et SQLite garde
+    // Si S3 est configuré, les paquets chiffrés sont enregistrés dans S3 (Garage) et la base garde
     // seulement les métadonnées + clé S3.
     let mut prepared: Vec<(String, Vec<u8>, i64, Option<String>)> = Vec::with_capacity(decoded.len());
     if let Some(s3) = &relay.s3 {
@@ -666,36 +688,16 @@ async fn send_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json
             prepared.push((to, payload, size, None));
         }
     }
-    let result: ApiResult<Vec<(i64, String)>> = (|| {
-        let mut db = relay.db();
-        let transaction = db.transaction()?;
-        let mut saved = Vec::with_capacity(prepared.len());
-        for (to, payload, size, s3_key) in &prepared {
-            let known: bool = transaction.query_row("SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?1)", params![to], |row| row.get(0))?;
-            if !known {
-                return Err(ApiError::new(StatusCode::NOT_FOUND, format!("appareil inconnu du relais : {to}")));
-            }
-            if relay.config.max_pending_messages > 0 || relay.config.max_pending_bytes > 0 {
-                let (count, bytes): (i64, i64) = transaction.query_row(
-                    "SELECT COUNT(*), COALESCE(SUM(CASE WHEN size > 0 THEN size ELSE LENGTH(payload) END), 0) FROM messages WHERE recipient = ?1 AND acked = 0",
-                    params![to],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                let over_count = relay.config.max_pending_messages > 0 && count >= relay.config.max_pending_messages;
-                let over_bytes = relay.config.max_pending_bytes > 0 && bytes + *size > relay.config.max_pending_bytes;
-                if over_count || over_bytes {
-                    return Err(ApiError::new(StatusCode::INSUFFICIENT_STORAGE, format!("boîte aux lettres pleine : {to}")));
-                }
-            }
-            transaction.execute(
-                "INSERT INTO messages (recipient, sender, sent_ms, payload, acked, size, s3_key) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
-                params![to, sender, now, payload, size, s3_key],
-            )?;
-            saved.push((transaction.last_insert_rowid(), to.clone()));
-        }
-        transaction.commit()?;
-        Ok(saved)
-    })();
+    let result = relay
+        .db
+        .store_messages_tx(
+            &sender,
+            now,
+            relay.config.max_pending_messages,
+            relay.config.max_pending_bytes,
+            &prepared,
+        )
+        .await;
     let saved = match result {
         Ok(saved) => saved,
         Err(error) => {
@@ -706,7 +708,11 @@ async fn send_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json
                     }
                 }
             }
-            return Err(error);
+            return Err(match error {
+                StoreMsgError::NotFound(to) => ApiError::new(StatusCode::NOT_FOUND, format!("appareil inconnu du relais : {to}")),
+                StoreMsgError::Full(to) => ApiError::new(StatusCode::INSUFFICIENT_STORAGE, format!("boîte aux lettres pleine : {to}")),
+                StoreMsgError::Db(e) => e.into(),
+            });
         }
     };
     for (_, recipient) in &saved {
@@ -780,29 +786,30 @@ async fn hydrate_messages(relay: &Relay, rows: Vec<MessageRow>, include_to: bool
     Ok(out)
 }
 
-fn pending_rows(relay: &Relay, device: &str, after: i64) -> ApiResult<Vec<MessageRow>> {
-    let db = relay.db();
-    let mut statement = db.prepare(
-        "SELECT m.id, m.sender, d.public_key, m.recipient, m.sent_ms, m.acked, m.payload, m.s3_key
-         FROM messages m
-         JOIN devices d ON d.id = m.sender
-         WHERE m.recipient = ?1 AND m.acked = 0 AND m.id > ?2 ORDER BY m.id LIMIT 100",
-    )?;
-    let rows = statement
-        .query_map(params![device, after], |row| {
-            Ok(MessageRow {
-                id: row.get(0)?,
-                from: row.get(1)?,
-                from_key: row.get(2)?,
-                to: row.get(3)?,
-                sent_ms: row.get(4)?,
-                acked: row.get::<_, i64>(5)? != 0,
-                payload: row.get(6)?,
-                s3_key: row.get(7)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+async fn pending_rows(relay: &Relay, device: &str, after: i64) -> ApiResult<Vec<MessageRow>> {
+    let rows = relay
+        .db
+        .query_all(
+            "SELECT m.id, m.sender, d.public_key, m.recipient, m.sent_ms, m.acked, m.payload, m.s3_key
+             FROM messages m
+             JOIN devices d ON d.id = m.sender
+             WHERE m.recipient = ?1 AND m.acked = 0 AND m.id > ?2 ORDER BY m.id LIMIT 100",
+            &[DbVal::from(device), DbVal::from(after)],
+        )
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| MessageRow {
+            id: row.int(0),
+            from: row.text(1),
+            from_key: row.text(2),
+            to: row.text(3),
+            sent_ms: row.int(4),
+            acked: row.bool(5),
+            payload: row.bytes(6),
+            s3_key: row.opt_text(7),
+        })
+        .collect())
 }
 
 async fn fetch_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Query(query): Query<FetchQuery>) -> ApiResult<Json<serde_json::Value>> {
@@ -811,7 +818,7 @@ async fn fetch_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Que
     let deadline = Instant::now() + Duration::from_secs(query.wait.min(LONG_POLL_MAX));
     loop {
         let notified = waiter.notified();
-        let rows = pending_rows(&relay, &device, query.after)?;
+        let rows = pending_rows(&relay, &device, query.after).await?;
         let left = deadline.saturating_duration_since(Instant::now());
         if !rows.is_empty() || left.is_zero() {
             let messages = hydrate_messages(&relay, rows, false).await?;
@@ -824,30 +831,28 @@ async fn fetch_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Que
 async fn fetch_history(State(relay): State<Arc<Relay>>, headers: HeaderMap, Query(query): Query<HistoryQuery>) -> ApiResult<Json<serde_json::Value>> {
     let device = relay.device(&headers)?;
     let limit = query.limit.clamp(1, 500);
-    let rows = {
-        let db = relay.db();
-        let mut statement = db.prepare(
+    let rows = relay
+        .db
+        .query_all(
             "SELECT m.id, m.sender, d.public_key, m.recipient, m.sent_ms, m.acked, m.payload, m.s3_key
              FROM messages m
              JOIN devices d ON d.id = m.sender
              WHERE (m.recipient = ?1 OR m.sender = ?1) AND m.id > ?2 ORDER BY m.id LIMIT ?3",
-        )?;
-        let rows = statement
-            .query_map(params![device, query.after, limit], |row| {
-                Ok(MessageRow {
-                    id: row.get(0)?,
-                    from: row.get(1)?,
-                    from_key: row.get(2)?,
-                    to: row.get(3)?,
-                    sent_ms: row.get(4)?,
-                    acked: row.get::<_, i64>(5)? != 0,
-                    payload: row.get(6)?,
-                    s3_key: row.get(7)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows
-    };
+            &[DbVal::from(device.as_str()), DbVal::from(query.after), DbVal::from(limit)],
+        )
+        .await?
+        .into_iter()
+        .map(|row| MessageRow {
+            id: row.int(0),
+            from: row.text(1),
+            from_key: row.text(2),
+            to: row.text(3),
+            sent_ms: row.int(4),
+            acked: row.bool(5),
+            payload: row.bytes(6),
+            s3_key: row.opt_text(7),
+        })
+        .collect();
     let messages = hydrate_messages(&relay, rows, true).await?;
     Ok(Json(serde_json::json!({ "messages": messages })))
 }
@@ -862,19 +867,32 @@ async fn ack_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(
     let device = relay.device(&headers)?;
     if relay.config.message_days == 0 {
         // Rétention indéterminée : on sort les messages de la boîte d'arrivée sans les supprimer.
-        let archived = relay.db().execute(
-            "UPDATE messages SET acked = 1 WHERE recipient = ?1 AND acked = 0 AND id <= ?2",
-            params![device, request.up_to],
-        )?;
+        let archived = relay
+            .db
+            .execute(
+                "UPDATE messages SET acked = 1 WHERE recipient = ?1 AND acked = 0 AND id <= ?2",
+                &[DbVal::from(device.as_str()), DbVal::from(request.up_to)],
+            )
+            .await?;
         Ok(Json(serde_json::json!({ "archived": archived, "removed": 0 })))
     } else {
-        let s3_keys: Vec<String> = {
-            let db = relay.db();
-            let mut stmt = db.prepare("SELECT s3_key FROM messages WHERE recipient = ?1 AND id <= ?2 AND s3_key IS NOT NULL")?;
-            let keys = stmt.query_map(params![device, request.up_to], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-            keys
-        };
-        let removed = relay.db().execute("DELETE FROM messages WHERE recipient = ?1 AND id <= ?2", params![device, request.up_to])?;
+        let s3_keys: Vec<String> = relay
+            .db
+            .query_all(
+                "SELECT s3_key FROM messages WHERE recipient = ?1 AND id <= ?2 AND s3_key IS NOT NULL",
+                &[DbVal::from(device.as_str()), DbVal::from(request.up_to)],
+            )
+            .await?
+            .into_iter()
+            .filter_map(|r| r.opt_text(0))
+            .collect();
+        let removed = relay
+            .db
+            .execute(
+                "DELETE FROM messages WHERE recipient = ?1 AND id <= ?2",
+                &[DbVal::from(device.as_str()), DbVal::from(request.up_to)],
+            )
+            .await?;
         if let Some(s3) = &relay.s3 {
             for key in s3_keys {
                 let _ = s3.delete_object(&key).await;
@@ -886,23 +904,18 @@ async fn ack_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(
 
 async fn delete_message(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<serde_json::Value>> {
     let device = relay.device(&headers)?;
-    let s3_key: Option<Option<String>> = {
-        let db = relay.db();
-        let row: Option<Option<String>> = db
-            .query_row(
-                "SELECT s3_key FROM messages WHERE id = ?1 AND (recipient = ?2 OR sender = ?2)",
-                params![id, device],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if row.is_some() {
-            db.execute("DELETE FROM messages WHERE id = ?1", params![id])?;
-        }
-        row
-    };
-    let Some(maybe_key) = s3_key else {
+    let row = relay
+        .db
+        .query_opt(
+            "SELECT s3_key FROM messages WHERE id = ?1 AND (recipient = ?2 OR sender = ?2)",
+            &[DbVal::from(id), DbVal::from(device.as_str())],
+        )
+        .await?;
+    let Some(r) = row else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "message inconnu"));
     };
+    let maybe_key = r.opt_text(0);
+    relay.db.execute("DELETE FROM messages WHERE id = ?1", &[DbVal::from(id)]).await?;
     if let (Some(s3), Some(key)) = (&relay.s3, maybe_key) {
         let _ = s3.delete_object(&key).await;
     }
@@ -925,22 +938,20 @@ async fn delete_messages(
     }
     let mut deleted = 0usize;
     let mut s3_keys = Vec::new();
-    {
-        let db = relay.db();
-        for id in &request.ids {
-            let row: Option<Option<String>> = db
-                .query_row(
-                    "SELECT s3_key FROM messages WHERE id = ?1 AND (recipient = ?2 OR sender = ?2)",
-                    params![id, device],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(maybe_key) = row {
-                db.execute("DELETE FROM messages WHERE id = ?1", params![id])?;
-                deleted += 1;
-                if let Some(key) = maybe_key {
-                    s3_keys.push(key);
-                }
+    for id in &request.ids {
+        let row = relay
+            .db
+            .query_opt(
+                "SELECT s3_key FROM messages WHERE id = ?1 AND (recipient = ?2 OR sender = ?2)",
+                &[DbVal::from(*id), DbVal::from(device.as_str())],
+            )
+            .await?;
+        if let Some(r) = row {
+            let maybe_key = r.opt_text(0);
+            relay.db.execute("DELETE FROM messages WHERE id = ?1", &[DbVal::from(*id)]).await?;
+            deleted += 1;
+            if let Some(key) = maybe_key {
+                s3_keys.push(key);
             }
         }
     }
@@ -970,7 +981,17 @@ async fn create_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(r
         return Err(ApiError::bad("lecteurs invalides"));
     }
     if relay.config.max_storage_bytes > 0 {
-        let used: i64 = relay.db().query_row("SELECT COALESCE(SUM(size), 0) FROM blobs WHERE owner = ?1", params![owner], |row| row.get(0))?;
+        let sum_sql = if relay.db.is_postgres() {
+            "SELECT COALESCE(SUM(size), 0)::BIGINT FROM blobs WHERE owner = ?1"
+        } else {
+            "SELECT COALESCE(SUM(size), 0) FROM blobs WHERE owner = ?1"
+        };
+        let used = relay
+            .db
+            .query_opt(sum_sql, &[DbVal::from(owner.as_str())])
+            .await?
+            .map(|r| r.int(0))
+            .unwrap_or(0);
         if used + request.size as i64 > relay.config.max_storage_bytes {
             return Err(ApiError::new(StatusCode::INSUFFICIENT_STORAGE, "espace de stockage épuisé"));
         }
@@ -983,24 +1004,34 @@ async fn create_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(r
     } else {
         (None, None)
     };
-    let db_result: ApiResult<()> = (|| {
-        let mut db = relay.db();
-        let transaction = db.transaction()?;
-        transaction.execute(
-            "INSERT INTO blobs (id, owner, size, received, next_part, complete, created, s3_key, s3_upload_id) VALUES (?1, ?2, ?3, 0, 0, 0, ?4, ?5, ?6)",
-            params![id, owner, request.size as i64, now_ms(), s3_key, s3_upload_id],
-        )?;
-        for reader in request.readers.iter().chain(std::iter::once(&owner)) {
-            transaction.execute("INSERT OR IGNORE INTO blob_readers (blob, device) VALUES (?1, ?2)", params![id, reader])?;
-        }
-        transaction.commit()?;
-        Ok(())
-    })();
-    if let Err(error) = db_result {
+    let reader_sql = if relay.db.is_postgres() {
+        "INSERT INTO blob_readers (blob, device) VALUES (?1, ?2) ON CONFLICT (blob, device) DO NOTHING"
+    } else {
+        "INSERT OR IGNORE INTO blob_readers (blob, device) VALUES (?1, ?2)"
+    };
+    let mut stmts = Vec::with_capacity(request.readers.len() + 2);
+    stmts.push(TxStmt::new(
+        "INSERT INTO blobs (id, owner, size, received, next_part, complete, created, s3_key, s3_upload_id) VALUES (?1, ?2, ?3, 0, 0, 0, ?4, ?5, ?6)",
+        vec![
+            DbVal::from(id.as_str()),
+            DbVal::from(owner.as_str()),
+            DbVal::from(request.size as i64),
+            DbVal::from(now_ms()),
+            DbVal::from(s3_key.clone()),
+            DbVal::from(s3_upload_id.clone()),
+        ],
+    ));
+    for reader in request.readers.iter().chain(std::iter::once(&owner)) {
+        stmts.push(TxStmt::new(
+            reader_sql,
+            vec![DbVal::from(id.as_str()), DbVal::from(reader.as_str())],
+        ));
+    }
+    if let Err(error) = relay.db.execute_tx(&stmts).await {
         if let (Some(s3), Some(key), Some(uid)) = (&relay.s3, &s3_key, &s3_upload_id) {
             let _ = s3.abort_multipart_upload(key, uid).await;
         }
-        return Err(error);
+        return Err(error.into());
     }
     if relay.s3.is_none() {
         tokio::fs::File::create(relay.blobs.join(&id)).await?;
@@ -1022,39 +1053,17 @@ async fn upload_part(
         return Err(ApiError::new(StatusCode::CONFLICT, "morceau déjà en cours d'envoi"));
     }
     let _guard = UploadGuard { relay: &relay, id: id.clone() };
-    let (size, received, next, s3_key, s3_upload_id) = {
-        let db = relay.db();
-        struct BlobPartRow {
-            owner: String,
-            size: i64,
-            received: i64,
-            next: i64,
-            complete: bool,
-            s3_key: Option<String>,
-            s3_upload_id: Option<String>,
-        }
-        let row: Option<BlobPartRow> = db
-            .query_row(
-                "SELECT owner, size, received, next_part, complete, s3_key, s3_upload_id FROM blobs WHERE id = ?1",
-                params![id],
-                |row| {
-                    Ok(BlobPartRow {
-                        owner: row.get(0)?,
-                        size: row.get(1)?,
-                        received: row.get(2)?,
-                        next: row.get(3)?,
-                        complete: row.get(4)?,
-                        s3_key: row.get(5)?,
-                        s3_upload_id: row.get(6)?,
-                    })
-                },
-            )
-            .optional()?;
-        match row {
-            Some(r) if r.owner == owner && !r.complete => (r.size, r.received, r.next, r.s3_key, r.s3_upload_id),
-            Some(r) if r.owner == owner => return Err(ApiError::new(StatusCode::CONFLICT, "fichier déjà complet")),
-            _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "fichier inconnu")),
-        }
+    let row = relay
+        .db
+        .query_opt(
+            "SELECT owner, size, received, next_part, complete, s3_key, s3_upload_id FROM blobs WHERE id = ?1",
+            &[DbVal::from(id.as_str())],
+        )
+        .await?;
+    let (size, received, next, s3_key, s3_upload_id) = match row {
+        Some(r) if r.text(0) == owner && !r.bool(4) => (r.int(1), r.int(2), r.int(3), r.opt_text(5), r.opt_text(6)),
+        Some(r) if r.text(0) == owner => return Err(ApiError::new(StatusCode::CONFLICT, "fichier déjà complet")),
+        _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "fichier inconnu")),
     };
     if n < next {
         return Ok(Json(serde_json::json!({ "received": received })));
@@ -1067,65 +1076,77 @@ async fn upload_part(
         let part_number = (n + 1) as u32;
         let etag = s3.upload_part(key, upload_id, part_number, body.to_vec()).await.map_err(ApiError::internal)?;
         let received = received + body_len;
-        let mut db = relay.db();
-        let transaction = db.transaction()?;
-        transaction.execute(
-            "INSERT OR REPLACE INTO blob_parts (blob, part_number, etag) VALUES (?1, ?2, ?3)",
-            params![id, part_number as i64, etag],
-        )?;
-        transaction.execute("UPDATE blobs SET received = ?2, next_part = ?3 WHERE id = ?1", params![id, received, n + 1])?;
-        transaction.commit()?;
+        let upsert_sql = if relay.db.is_postgres() {
+            "INSERT INTO blob_parts (blob, part_number, etag) VALUES (?1, ?2, ?3)
+             ON CONFLICT (blob, part_number) DO UPDATE SET etag = excluded.etag"
+        } else {
+            "INSERT OR REPLACE INTO blob_parts (blob, part_number, etag) VALUES (?1, ?2, ?3)"
+        };
+        let stmts = vec![
+            TxStmt::new(
+                upsert_sql,
+                vec![DbVal::from(id.as_str()), DbVal::from(part_number as i64), DbVal::from(etag)],
+            ),
+            TxStmt::new(
+                "UPDATE blobs SET received = ?2, next_part = ?3 WHERE id = ?1",
+                vec![DbVal::from(id.as_str()), DbVal::from(received), DbVal::from(n + 1)],
+            ),
+        ];
+        relay.db.execute_tx(&stmts).await?;
         Ok(Json(serde_json::json!({ "received": received })))
     } else {
         let mut file = tokio::fs::OpenOptions::new().append(true).open(relay.blobs.join(&id)).await?;
         file.write_all(&body).await?;
         file.flush().await?;
         let received = received + body_len;
-        relay.db().execute("UPDATE blobs SET received = ?2, next_part = ?3 WHERE id = ?1", params![id, received, n + 1])?;
+        relay
+            .db
+            .execute(
+                "UPDATE blobs SET received = ?2, next_part = ?3 WHERE id = ?1",
+                &[DbVal::from(id.as_str()), DbVal::from(received), DbVal::from(n + 1)],
+            )
+            .await?;
         Ok(Json(serde_json::json!({ "received": received })))
     }
 }
 
 async fn complete_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<serde_json::Value>> {
     let owner = relay.device(&headers)?;
-    let (size, s3_key, s3_upload_id, parts) = {
-        let db = relay.db();
-        struct BlobCompleteRow {
-            owner: String,
-            size: i64,
-            received: i64,
-            s3_key: Option<String>,
-            s3_upload_id: Option<String>,
+    let row = relay
+        .db
+        .query_opt(
+            "SELECT owner, size, received, s3_key, s3_upload_id FROM blobs WHERE id = ?1",
+            &[DbVal::from(id.as_str())],
+        )
+        .await?;
+    let (size, s3_key, s3_upload_id, parts) = match row {
+        Some(r) if r.text(0) == owner && r.int(1) == r.int(2) => {
+            let parts: Vec<(u32, String)> = relay
+                .db
+                .query_all(
+                    "SELECT part_number, etag FROM blob_parts WHERE blob = ?1 ORDER BY part_number",
+                    &[DbVal::from(id.as_str())],
+                )
+                .await?
+                .into_iter()
+                .map(|p| (p.int(0) as u32, p.text(1)))
+                .collect();
+            (r.int(1), r.opt_text(3), r.opt_text(4), parts)
         }
-        let row: Option<BlobCompleteRow> = db
-            .query_row("SELECT owner, size, received, s3_key, s3_upload_id FROM blobs WHERE id = ?1", params![id], |row| {
-                Ok(BlobCompleteRow {
-                    owner: row.get(0)?,
-                    size: row.get(1)?,
-                    received: row.get(2)?,
-                    s3_key: row.get(3)?,
-                    s3_upload_id: row.get(4)?,
-                })
-            })
-            .optional()?;
-        match row {
-            Some(r) if r.owner == owner && r.size == r.received => {
-                let mut stmt = db.prepare("SELECT part_number, etag FROM blob_parts WHERE blob = ?1 ORDER BY part_number")?;
-                let parts = stmt
-                    .query_map(params![id], |row| Ok((row.get::<_, i64>(0)? as u32, row.get::<_, String>(1)?)))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                (r.size, r.s3_key, r.s3_upload_id, parts)
-            }
-            Some(r) if r.owner == owner => return Err(ApiError::bad("fichier incomplet")),
-            _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "fichier inconnu")),
-        }
+        Some(r) if r.text(0) == owner => return Err(ApiError::bad("fichier incomplet")),
+        _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "fichier inconnu")),
     };
     if let (Some(s3), Some(key), Some(upload_id)) = (&relay.s3, &s3_key, &s3_upload_id) {
         s3.complete_multipart_upload(key, upload_id, &parts).await.map_err(ApiError::internal)?;
     }
-    let db = relay.db();
-    db.execute("UPDATE blobs SET complete = 1, s3_upload_id = NULL WHERE id = ?1", params![id])?;
-    db.execute("DELETE FROM blob_parts WHERE blob = ?1", params![id])?;
+    relay
+        .db
+        .execute("UPDATE blobs SET complete = 1, s3_upload_id = NULL WHERE id = ?1", &[DbVal::from(id.as_str())])
+        .await?;
+    relay
+        .db
+        .execute("DELETE FROM blob_parts WHERE blob = ?1", &[DbVal::from(id.as_str())])
+        .await?;
     Ok(Json(serde_json::json!({ "size": size })))
 }
 
@@ -1134,15 +1155,15 @@ async fn download_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path
     if !valid_blob_id(&id) {
         return Err(ApiError::bad("fichier invalide"));
     }
-    let row: Option<(i64, Option<String>)> = relay
-        .db()
-        .query_row(
+    let row = relay
+        .db
+        .query_opt(
             "SELECT b.size, b.s3_key FROM blobs b JOIN blob_readers r ON r.blob = b.id WHERE b.id = ?1 AND b.complete = 1 AND r.device = ?2",
-            params![id, device],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            &[DbVal::from(id.as_str()), DbVal::from(device.as_str())],
         )
-        .optional()?;
-    let (size, s3_key) = row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "fichier inconnu"))?;
+        .await?;
+    let r = row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "fichier inconnu"))?;
+    let (size, s3_key) = (r.int(0), r.opt_text(1));
     if let (Some(s3), Some(key)) = (&relay.s3, s3_key) {
         let resp = s3.get_object_stream(&key).await.map_err(ApiError::internal)?;
         let body = Body::from_stream(resp.bytes_stream());
@@ -1159,24 +1180,22 @@ async fn delete_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(i
     if !valid_blob_id(&id) {
         return Err(ApiError::bad("fichier invalide"));
     }
-    let row: Option<(Option<String>, Option<String>)> = {
-        let db = relay.db();
-        let row: Option<(String, Option<String>, Option<String>)> = db
-            .query_row("SELECT owner, s3_key, s3_upload_id FROM blobs WHERE id = ?1", params![id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .optional()?;
-        match row {
-            Some((owner, s3_key, s3_upload_id)) if owner == device => {
-                db.execute("DELETE FROM blobs WHERE id = ?1", params![id])?;
-                Some((s3_key, s3_upload_id))
-            }
-            Some(_) => return Err(ApiError::new(StatusCode::FORBIDDEN, "seul l'auteur peut supprimer ce fichier")),
-            None => None,
+    let row = relay
+        .db
+        .query_opt(
+            "SELECT owner, s3_key, s3_upload_id FROM blobs WHERE id = ?1",
+            &[DbVal::from(id.as_str())],
+        )
+        .await?;
+    let (s3_key, s3_upload_id) = match row {
+        Some(r) if r.text(0) == device => {
+            let s3_key = r.opt_text(1);
+            let s3_upload_id = r.opt_text(2);
+            relay.db.execute("DELETE FROM blobs WHERE id = ?1", &[DbVal::from(id.as_str())]).await?;
+            (s3_key, s3_upload_id)
         }
-    };
-    let Some((s3_key, s3_upload_id)) = row else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "fichier inconnu"));
+        Some(_) => return Err(ApiError::new(StatusCode::FORBIDDEN, "seul l'auteur peut supprimer ce fichier")),
+        None => return Err(ApiError::new(StatusCode::NOT_FOUND, "fichier inconnu")),
     };
     if let (Some(s3), Some(key)) = (&relay.s3, &s3_key) {
         if let Some(uid) = &s3_upload_id {

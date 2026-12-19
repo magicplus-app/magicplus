@@ -9,7 +9,10 @@
 //!   qui est dans le coffre : le relais la vérifie, et les amis aussi (un relais malveillant ne
 //!   peut pas y glisser un appareil).
 
-use crate::{now_ms, valid_device_id, ApiError, ApiResult, Relay};
+use crate::{
+    db::{DbVal, TxStmt},
+    now_ms, valid_device_id, ApiError, ApiResult, Relay,
+};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -17,7 +20,6 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -97,7 +99,7 @@ pub struct SignedDevices {
 impl Relay {
     /// Vérifie un document d'appareils : signature du compte, pseudo, version, appareils connus
     /// du relais avec ces clés-là. Renvoie la liste et les octets (document, signature).
-    fn check_devices(&self, signed: &SignedDevices, username: &str, sign_key: &str, after: u64) -> ApiResult<(DeviceList, Vec<u8>, Vec<u8>)> {
+    async fn check_devices(&self, signed: &SignedDevices, username: &str, sign_key: &str, after: u64) -> ApiResult<(DeviceList, Vec<u8>, Vec<u8>)> {
         let doc = b64(&signed.doc, "liste d'appareils")?;
         let sig = b64(&signed.sig, "signature")?;
         let key = VerifyingKey::from_bytes(&key32(sign_key, "clé de signature")?).map_err(|_| ApiError::bad("clé de signature invalide"))?;
@@ -107,18 +109,23 @@ impl Relay {
         if list.username != username || list.version <= after || list.devices.is_empty() || list.devices.len() > MAX_DEVICES {
             return Err(ApiError::bad("liste d'appareils inattendue"));
         }
-        let db = self.db();
         for device in &list.devices {
             if !valid_device_id(&device.id) {
                 return Err(ApiError::bad("appareil invalide"));
             }
-            let known: Option<String> =
-                db.query_row("SELECT public_key FROM devices WHERE id = ?1", params![device.id], |row| row.get(0)).optional()?;
+            let known = self
+                .db
+                .query_opt("SELECT public_key FROM devices WHERE id = ?1", &[DbVal::from(device.id.as_str())])
+                .await?
+                .map(|r| r.text(0));
             if known.as_deref() != Some(device.public_key.as_str()) {
                 return Err(ApiError::bad(format!("appareil inconnu du relais : {}", device.id)));
             }
-            let owner: Option<String> =
-                db.query_row("SELECT username FROM account_devices WHERE device = ?1", params![device.id], |row| row.get(0)).optional()?;
+            let owner = self
+                .db
+                .query_opt("SELECT username FROM account_devices WHERE device = ?1", &[DbVal::from(device.id.as_str())])
+                .await?
+                .map(|r| r.text(0));
             if owner.as_deref().is_some_and(|owner| owner != username) {
                 return Err(ApiError::new(StatusCode::CONFLICT, format!("l'appareil {} appartient à un autre compte", device.id)));
             }
@@ -127,18 +134,28 @@ impl Relay {
     }
 
     /// Enregistre la liste d'appareils (et à qui appartient chaque appareil).
-    fn store_devices(&self, username: &str, list: &DeviceList, doc: &[u8], sig: &[u8]) -> ApiResult<()> {
-        let mut db = self.db();
-        let transaction = db.transaction()?;
-        transaction.execute(
+    async fn store_devices(&self, username: &str, list: &DeviceList, doc: &[u8], sig: &[u8]) -> ApiResult<()> {
+        let mut stmts = Vec::with_capacity(list.devices.len() + 2);
+        stmts.push(TxStmt::new(
             "UPDATE accounts SET devices_doc = ?2, devices_sig = ?3, devices_version = ?4 WHERE username = ?1",
-            params![username, doc, sig, list.version as i64],
-        )?;
-        transaction.execute("DELETE FROM account_devices WHERE username = ?1", params![username])?;
+            vec![
+                DbVal::from(username),
+                DbVal::from(doc),
+                DbVal::from(sig),
+                DbVal::from(list.version as i64),
+            ],
+        ));
+        stmts.push(TxStmt::new(
+            "DELETE FROM account_devices WHERE username = ?1",
+            vec![DbVal::from(username)],
+        ));
         for device in &list.devices {
-            transaction.execute("INSERT INTO account_devices (device, username) VALUES (?1, ?2)", params![device.id, username])?;
+            stmts.push(TxStmt::new(
+                "INSERT INTO account_devices (device, username) VALUES (?1, ?2)",
+                vec![DbVal::from(device.id.as_str()), DbVal::from(username)],
+            ));
         }
-        transaction.commit()?;
+        self.db.execute_tx(&stmts).await?;
         Ok(())
     }
 
@@ -166,8 +183,12 @@ impl Relay {
     }
 
     /// Le compte dont fait partie l'appareil de la session.
-    fn account_of(&self, device: &str) -> ApiResult<Option<String>> {
-        Ok(self.db().query_row("SELECT username FROM account_devices WHERE device = ?1", params![device], |row| row.get(0)).optional()?)
+    async fn account_of(&self, device: &str) -> ApiResult<Option<String>> {
+        Ok(self
+            .db
+            .query_opt("SELECT username FROM account_devices WHERE device = ?1", &[DbVal::from(device)])
+            .await?
+            .map(|r| r.text(0)))
     }
 }
 
@@ -206,52 +227,57 @@ pub async fn create(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(re
     if salt.len() != 16 || vault.len() > MAX_VAULT_BYTES || recovery_vault.len() > MAX_VAULT_BYTES {
         return Err(ApiError::bad("compte invalide"));
     }
-    if relay.account_of(&device)?.is_some() {
+    if relay.account_of(&device).await?.is_some() {
         return Err(ApiError::new(StatusCode::CONFLICT, "cet appareil a déjà un compte"));
     }
-    let (list, doc, sig) = relay.check_devices(&request.devices, &request.username, &request.sign_key, 0)?;
+    let (list, doc, sig) = relay.check_devices(&request.devices, &request.username, &request.sign_key, 0).await?;
     if !list.devices.iter().any(|d| d.id == device) {
         return Err(ApiError::bad("l'appareil qui crée le compte doit en faire partie"));
     }
-    {
-        let db = relay.db();
-        let exists: bool = db.query_row("SELECT EXISTS (SELECT 1 FROM accounts WHERE username = ?1)", params![request.username], |row| row.get(0))?;
-        if exists {
-            return Err(ApiError::new(StatusCode::CONFLICT, "ce pseudo est déjà pris"));
-        }
-        db.execute(
+    let exists = relay
+        .db
+        .query_opt("SELECT 1 FROM accounts WHERE username = ?1", &[DbVal::from(request.username.as_str())])
+        .await?
+        .is_some();
+    if exists {
+        return Err(ApiError::new(StatusCode::CONFLICT, "ce pseudo est déjà pris"));
+    }
+    relay
+        .db
+        .execute(
             "INSERT INTO accounts (username, salt, auth_hash, recovery_hash, account_key, sign_key, vault, recovery_vault,
                                    devices_doc, devices_sig, devices_version, created)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            params![
-                request.username,
-                salt,
-                hash("magicplus-auth", &auth),
-                hash("magicplus-recovery", &recovery),
-                request.account_key,
-                request.sign_key,
-                vault,
-                recovery_vault,
-                doc,
-                sig,
-                list.version as i64,
-                now_ms()
+            &[
+                DbVal::from(request.username.as_str()),
+                DbVal::from(salt),
+                DbVal::from(hash("magicplus-auth", &auth)),
+                DbVal::from(hash("magicplus-recovery", &recovery)),
+                DbVal::from(request.account_key.as_str()),
+                DbVal::from(request.sign_key.as_str()),
+                DbVal::from(vault),
+                DbVal::from(recovery_vault),
+                DbVal::from(doc.as_slice()),
+                DbVal::from(sig.as_slice()),
+                DbVal::from(list.version as i64),
+                DbVal::from(now_ms()),
             ],
-        )?;
-    }
-    relay.store_devices(&request.username, &list, &doc, &sig)?;
+        )
+        .await?;
+    relay.store_devices(&request.username, &list, &doc, &sig).await?;
     Ok(Json(serde_json::json!({ "username": request.username })))
 }
 
 pub async fn salt(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(username): Path<String>) -> ApiResult<Json<serde_json::Value>> {
     relay.device(&headers)?;
-    let salt: Option<Vec<u8>> = relay.db().query_row("SELECT salt FROM accounts WHERE username = ?1", params![username], |row| row.get(0)).optional()?;
+    let salt = relay
+        .db
+        .query_opt("SELECT salt FROM accounts WHERE username = ?1", &[DbVal::from(username.as_str())])
+        .await?
+        .map(|r| r.bytes(0));
     let salt = salt.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "compte inconnu"))?;
     Ok(Json(serde_json::json!({ "salt": B64.encode(salt) })))
 }
-
-/// Empreintes, clés publiques, coffres et liste d'appareils d'un compte (une ligne de la base).
-type AccountRow = (Vec<u8>, Vec<u8>, String, String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, i64);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -279,20 +305,30 @@ async fn open(relay: Arc<Relay>, headers: HeaderMap, username: String, request: 
     if relay.too_many_failures(&username, &device) {
         return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "trop d'essais : réessayez dans un quart d'heure"));
     }
-    let row: Option<AccountRow> = relay
-        .db()
-        .query_row(
+    let row = relay
+        .db
+        .query_opt(
             "SELECT auth_hash, recovery_hash, account_key, sign_key, vault, recovery_vault, devices_doc, devices_sig, devices_version
              FROM accounts WHERE username = ?1",
-            params![username],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
+            &[DbVal::from(username.as_str())],
         )
-        .optional()?;
+        .await?;
     let refused = || ApiError::new(StatusCode::UNAUTHORIZED, "pseudo ou mot de passe incorrect");
-    let Some((auth_hash, recovery_hash, account_key, sign_key, vault, recovery_vault, doc, sig, version)) = row else {
+    let Some(r) = row else {
         relay.note_failure(&username, &device);
         return Err(refused());
     };
+    let (auth_hash, recovery_hash, account_key, sign_key, vault, recovery_vault, doc, sig, version) = (
+        r.bytes(0),
+        r.bytes(1),
+        r.text(2),
+        r.text(3),
+        r.bytes(4),
+        r.bytes(5),
+        r.bytes(6),
+        r.bytes(7),
+        r.int(8),
+    );
     let ok = if recovery {
         same(&hash("magicplus-recovery", &key32(&request.recovery_auth, "clé de secours")?), &recovery_hash)
     } else {
@@ -330,18 +366,22 @@ pub async fn update_devices(
     Json(signed): Json<SignedDevices>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let device = relay.device(&headers)?;
-    let row: Option<(String, i64)> = relay
-        .db()
-        .query_row("SELECT sign_key, devices_version FROM accounts WHERE username = ?1", params![username], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()?;
-    let (sign_key, version) = row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "compte inconnu"))?;
-    let (list, doc, sig) = relay.check_devices(&signed, &username, &sign_key, version as u64)?;
+    let row = relay
+        .db
+        .query_opt(
+            "SELECT sign_key, devices_version FROM accounts WHERE username = ?1",
+            &[DbVal::from(username.as_str())],
+        )
+        .await?;
+    let r = row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "compte inconnu"))?;
+    let (sign_key, version) = (r.text(0), r.int(1));
+    let (list, doc, sig) = relay.check_devices(&signed, &username, &sign_key, version as u64).await?;
     // Un appareil du compte (qui peut s'en retirer), ou celui qui s'y ajoute à la connexion.
-    let member = relay.account_of(&device)?.as_deref() == Some(username.as_str());
+    let member = relay.account_of(&device).await?.as_deref() == Some(username.as_str());
     if !member && !list.devices.iter().any(|d| d.id == device) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "seul un appareil du compte peut changer sa liste"));
     }
-    relay.store_devices(&username, &list, &doc, &sig)?;
+    relay.store_devices(&username, &list, &doc, &sig).await?;
     Ok(Json(serde_json::json!({ "version": list.version })))
 }
 
@@ -366,7 +406,7 @@ pub async fn update_credentials(
     Json(request): Json<Credentials>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let device = relay.device(&headers)?;
-    if relay.account_of(&device)?.as_deref() != Some(username.as_str()) {
+    if relay.account_of(&device).await?.as_deref() != Some(username.as_str()) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "seul un appareil du compte peut changer son mot de passe"));
     }
     let salt = b64(&request.salt, "sel")?;
@@ -375,23 +415,36 @@ pub async fn update_credentials(
     if salt.len() != 16 || vault.len() > MAX_VAULT_BYTES {
         return Err(ApiError::bad("coffre invalide"));
     }
-    let db = relay.db();
-    db.execute(
-        "UPDATE accounts SET salt = ?2, auth_hash = ?3, vault = ?4 WHERE username = ?1",
-        params![username, salt, hash("magicplus-auth", &auth), vault],
-    )?;
+    relay
+        .db
+        .execute(
+            "UPDATE accounts SET salt = ?2, auth_hash = ?3, vault = ?4 WHERE username = ?1",
+            &[
+                DbVal::from(username.as_str()),
+                DbVal::from(salt),
+                DbVal::from(hash("magicplus-auth", &auth)),
+                DbVal::from(vault),
+            ],
+        )
+        .await?;
     if !request.recovery_auth.is_empty() {
         let recovery = key32(&request.recovery_auth, "clé de secours")?;
         let recovery_vault = b64(&request.recovery_vault, "coffre de secours")?;
         if recovery_vault.len() > MAX_VAULT_BYTES {
             return Err(ApiError::bad("coffre invalide"));
         }
-        db.execute(
-            "UPDATE accounts SET recovery_hash = ?2, recovery_vault = ?3 WHERE username = ?1",
-            params![username, hash("magicplus-recovery", &recovery), recovery_vault],
-        )?;
+        relay
+            .db
+            .execute(
+                "UPDATE accounts SET recovery_hash = ?2, recovery_vault = ?3 WHERE username = ?1",
+                &[
+                    DbVal::from(username.as_str()),
+                    DbVal::from(hash("magicplus-recovery", &recovery)),
+                    DbVal::from(recovery_vault),
+                ],
+            )
+            .await?;
     }
-    drop(db);
     relay.forget_failures(&username);
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -399,15 +452,15 @@ pub async fn update_credentials(
 /// Annuaire : clés publiques du compte et liste signée de ses appareils (pour l'ajouter en ami).
 pub async fn lookup(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(username): Path<String>) -> ApiResult<Json<serde_json::Value>> {
     relay.device(&headers)?;
-    let row: Option<(String, String, Vec<u8>, Vec<u8>)> = relay
-        .db()
-        .query_row(
+    let row = relay
+        .db
+        .query_opt(
             "SELECT account_key, sign_key, devices_doc, devices_sig FROM accounts WHERE username = ?1",
-            params![username],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            &[DbVal::from(username.as_str())],
         )
-        .optional()?;
-    let (account_key, sign_key, doc, sig) = row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "aucun compte à ce pseudo"))?;
+        .await?;
+    let r = row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "aucun compte à ce pseudo"))?;
+    let (account_key, sign_key, doc, sig) = (r.text(0), r.text(1), r.bytes(2), r.bytes(3));
     Ok(Json(serde_json::json!({
         "username": username,
         "accountKey": account_key,

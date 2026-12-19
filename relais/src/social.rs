@@ -7,13 +7,12 @@
 //! - Aucun contenu chiffré n'est lu ni exposé : le serveur coordonne seulement les relations et
 //!   les indices réseau nécessaires à l'accélération directe chiffrée (Noise).
 
-use crate::{now_ms, ApiError, ApiResult, Relay};
+use crate::{db::DbVal, now_ms, ApiError, ApiResult, Relay};
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     Json,
 };
-use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, net::Ipv4Addr, sync::Arc};
 
@@ -93,46 +92,49 @@ fn escape_like(input: &str) -> String {
     out
 }
 
-fn current_discord_user(relay: &Relay, device_id: &str) -> ApiResult<String> {
-    let user: Option<String> = relay
-        .db()
-        .query_row(
+async fn current_discord_user(relay: &Relay, device_id: &str) -> ApiResult<String> {
+    let user = relay
+        .db
+        .query_opt(
             "SELECT discord_id FROM discord_account_devices WHERE device = ?1",
-            params![device_id],
-            |r| r.get(0),
+            &[DbVal::from(device_id)],
         )
-        .optional()?;
+        .await?
+        .map(|r| r.text(0));
     user.ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "connectez-vous d'abord avec Discord"))
 }
 
-fn relation_between(relay: &Relay, me: &str, other: &str) -> ApiResult<&'static str> {
+async fn relation_between(relay: &Relay, me: &str, other: &str) -> ApiResult<&'static str> {
     if me == other {
         return Ok("self");
     }
     let (a, b) = canonical_pair(me, other);
-    let row: Option<(String, String)> = relay
-        .db()
-        .query_row(
+    let row = relay
+        .db
+        .query_opt(
             "SELECT status, requested_by FROM user_friends WHERE user_a = ?1 AND user_b = ?2",
-            params![a, b],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            &[DbVal::from(a.as_str()), DbVal::from(b.as_str())],
         )
-        .optional()?;
+        .await?;
     Ok(match row {
-        Some((status, _)) if status == "accepted" => "friend",
-        Some((_, requested_by)) if requested_by == me => "sent",
+        Some(r) if r.text(0) == "accepted" => "friend",
+        Some(r) if r.text(1) == me => "sent",
         Some(_) => "received",
         None => "none",
     })
 }
 
-fn device_public_ip(relay: &Relay, device_id: &str) -> String {
+async fn device_public_ip(relay: &Relay, device_id: &str) -> String {
     relay
-        .db()
-        .query_row("SELECT public_ip FROM device_endpoints WHERE device = ?1", params![device_id], |r| r.get::<_, String>(0))
-        .optional()
+        .db
+        .query_opt(
+            "SELECT public_ip FROM device_endpoints WHERE device = ?1",
+            &[DbVal::from(device_id)],
+        )
+        .await
         .ok()
         .flatten()
+        .map(|r| r.text(0))
         .unwrap_or_default()
 }
 
@@ -167,7 +169,7 @@ pub struct FriendUserView {
     pub devices: Vec<DeviceEndpointView>,
 }
 
-fn load_devices_for_user(
+async fn load_devices_for_user(
     relay: &Relay,
     user_id: &str,
     owner_name: &str,
@@ -175,37 +177,35 @@ fn load_devices_for_user(
     caller_public_ip: &str,
     now: i64,
 ) -> ApiResult<Vec<DeviceEndpointView>> {
-    let db = relay.db();
-    let mut stmt = db.prepare(
-        "SELECT d.id, d.public_key, d.name, d.platform, d.last_seen,
-                COALESCE(e.ips_json, '[]'), COALESCE(e.tcp_port, 0), COALESCE(e.discovery_port, 0),
-                COALESCE(e.public_ip, ''), COALESCE(e.updated_ms, 0)
-         FROM discord_account_devices dad
-         JOIN devices d ON d.id = dad.device
-         LEFT JOIN device_endpoints e ON e.device = d.id
-         WHERE dad.discord_id = ?1
-         ORDER BY dad.linked_at",
-    )?;
-    let rows = stmt
-        .query_map(params![user_id], |r| {
-            let id: String = r.get(0)?;
-            let public_key: String = r.get(1)?;
-            let name: String = r.get(2)?;
-            let platform: String = r.get(3)?;
-            let last_seen: i64 = r.get(4)?;
-            let ips_json: String = r.get(5)?;
-            let tcp_port: i64 = r.get(6)?;
-            let discovery_port: i64 = r.get(7)?;
-            let public_ip: String = r.get(8)?;
-            let updated_ms: i64 = r.get(9)?;
-            Ok((id, public_key, name, platform, last_seen, ips_json, tcp_port, discovery_port, public_ip, updated_ms))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let rows = relay
+        .db
+        .query_all(
+            "SELECT d.id, d.public_key, d.name, d.platform, d.last_seen,
+                    COALESCE(e.ips_json, '[]'), COALESCE(e.tcp_port, 0), COALESCE(e.discovery_port, 0),
+                    COALESCE(e.public_ip, ''), COALESCE(e.updated_ms, 0)
+             FROM discord_account_devices dad
+             JOIN devices d ON d.id = dad.device
+             LEFT JOIN device_endpoints e ON e.device = d.id
+             WHERE dad.discord_id = ?1
+             ORDER BY dad.linked_at",
+            &[DbVal::from(user_id)],
+        )
+        .await?;
     let mut out = Vec::new();
-    for (id, public_key, name, platform, last_seen, ips_json, tcp_port, discovery_port, public_ip, updated_ms) in rows {
+    for r in rows {
+        let id = r.text(0);
         if id == caller_device {
             continue;
         }
+        let public_key = r.text(1);
+        let name = r.text(2);
+        let platform = r.text(3);
+        let last_seen = r.int(4);
+        let ips_json = r.text(5);
+        let tcp_port = r.int(6);
+        let discovery_port = r.int(7);
+        let public_ip = r.text(8);
+        let updated_ms = r.int(9);
         let ips: Vec<String> = serde_json::from_str(&ips_json).unwrap_or_default();
         let active_ms = updated_ms.max(last_seen);
         let online = now.saturating_sub(active_ms) < ONLINE_MS;
@@ -228,7 +228,7 @@ fn load_devices_for_user(
     Ok(out)
 }
 
-fn load_user_view(
+async fn load_user_view(
     relay: &Relay,
     user_id: &str,
     caller_device: &str,
@@ -237,16 +237,16 @@ fn load_user_view(
     include_endpoints: bool,
     now: i64,
 ) -> ApiResult<Option<FriendUserView>> {
-    let row: Option<(String, String, String)> = relay
-        .db()
-        .query_row(
+    let row = relay
+        .db
+        .query_opt(
             "SELECT username, display_name, avatar_url FROM discord_accounts WHERE discord_id = ?1",
-            params![user_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            &[DbVal::from(user_id)],
         )
-        .optional()?;
-    let Some((username, display_name, avatar_url)) = row else { return Ok(None) };
-    let mut devices = load_devices_for_user(relay, user_id, &display_name, caller_device, caller_public_ip, now)?;
+        .await?;
+    let Some(r) = row else { return Ok(None) };
+    let (username, display_name, avatar_url) = (r.text(0), r.text(1), r.text(2));
+    let mut devices = load_devices_for_user(relay, user_id, &display_name, caller_device, caller_public_ip, now).await?;
     let online = devices.iter().any(|d| d.online);
     if !include_endpoints {
         for d in &mut devices {
@@ -299,15 +299,23 @@ pub async fn update_endpoints(
     let name: String = report.name.chars().filter(|c| !c.is_control()).take(60).collect();
     let platform: String = report.platform.chars().filter(|c| !c.is_control()).take(32).collect();
     let network_sig: String = report.network_sig.chars().take(256).collect();
-    {
-        let db = relay.db();
-        db.execute(
+    relay
+        .db
+        .execute(
             "UPDATE devices SET last_seen = ?2, name = CASE WHEN ?3 != '' THEN ?3 ELSE name END,
              platform = CASE WHEN ?4 != '' THEN ?4 ELSE platform END
              WHERE id = ?1",
-            params![device_id, now, name, platform],
-        )?;
-        db.execute(
+            &[
+                DbVal::from(device_id.as_str()),
+                DbVal::from(now),
+                DbVal::from(name.as_str()),
+                DbVal::from(platform.as_str()),
+            ],
+        )
+        .await?;
+    relay
+        .db
+        .execute(
             "INSERT INTO device_endpoints (device, ips_json, tcp_port, discovery_port, public_ip, network_sig, updated_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(device) DO UPDATE SET
@@ -317,9 +325,17 @@ pub async fn update_endpoints(
                  public_ip = excluded.public_ip,
                  network_sig = excluded.network_sig,
                  updated_ms = excluded.updated_ms",
-            params![device_id, ips_json, report.tcp_port as i64, report.discovery_port as i64, public_ip, network_sig, now],
-        )?;
-    }
+            &[
+                DbVal::from(device_id.as_str()),
+                DbVal::from(ips_json.as_str()),
+                DbVal::from(report.tcp_port as i64),
+                DbVal::from(report.discovery_port as i64),
+                DbVal::from(public_ip.as_str()),
+                DbVal::from(network_sig.as_str()),
+                DbVal::from(now),
+            ],
+        )
+        .await?;
     Ok(Json(serde_json::json!({ "ok": true, "publicIp": public_ip, "acceptedIps": ips.len() })))
 }
 
@@ -327,34 +343,35 @@ pub async fn update_endpoints(
 /// pour déclencher l'accélération LAN automatiquement, sans saisie manuelle d'IP.
 pub async fn network_peers(State(relay): State<Arc<Relay>>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
     let device_id = relay.device(&headers)?;
-    let my_user = current_discord_user(&relay, &device_id)?;
+    let my_user = current_discord_user(&relay, &device_id).await?;
     let caller_ip = {
-        let ip = device_public_ip(&relay, &device_id);
+        let ip = device_public_ip(&relay, &device_id).await;
         if ip.is_empty() { client_public_ip(&headers) } else { ip }
     };
     let now = now_ms();
     let mut user_ids = HashSet::new();
     user_ids.insert(my_user.clone());
-    {
-        let db = relay.db();
-        let mut stmt = db.prepare(
+    let rows = relay
+        .db
+        .query_all(
             "SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END
              FROM user_friends
              WHERE (user_a = ?1 OR user_b = ?1) AND status = 'accepted'",
-        )?;
-        let rows = stmt.query_map(params![my_user], |r| r.get::<_, String>(0))?;
-        for row in rows.flatten() {
-            user_ids.insert(row);
-        }
+            &[DbVal::from(my_user.as_str())],
+        )
+        .await?;
+    for row in rows {
+        user_ids.insert(row.text(0));
     }
     let mut peers = Vec::new();
     for uid in user_ids {
-        let display_name: Option<String> = relay
-            .db()
-            .query_row("SELECT display_name FROM discord_accounts WHERE discord_id = ?1", params![uid], |r| r.get(0))
-            .optional()?;
+        let display_name = relay
+            .db
+            .query_opt("SELECT display_name FROM discord_accounts WHERE discord_id = ?1", &[DbVal::from(uid.as_str())])
+            .await?
+            .map(|r| r.text(0));
         let Some(owner_name) = display_name else { continue };
-        peers.extend(load_devices_for_user(&relay, &uid, &owner_name, &device_id, &caller_ip, now)?);
+        peers.extend(load_devices_for_user(&relay, &uid, &owner_name, &device_id, &caller_ip, now).await?);
     }
     Ok(Json(serde_json::json!({ "peers": peers, "publicIp": caller_ip })))
 }
@@ -372,33 +389,35 @@ pub async fn search_users(
     Query(query): Query<SearchQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let device_id = relay.device(&headers)?;
-    let me = current_discord_user(&relay, &device_id)?;
+    let me = current_discord_user(&relay, &device_id).await?;
     let raw = query.q.unwrap_or_default().trim().to_string();
     let now = now_ms();
-    let ids: Vec<String> = {
-        let db = relay.db();
-        if raw.is_empty() {
-            let mut stmt = db.prepare(
+    let rows = if raw.is_empty() {
+        relay
+            .db
+            .query_all(
                 "SELECT discord_id FROM discord_accounts WHERE discord_id != ?1 ORDER BY last_login DESC LIMIT 20",
-            )?;
-            let rows = stmt.query_map(params![me], |r| r.get::<_, String>(0))?;
-            rows.filter_map(Result::ok).collect()
-        } else {
-            let pat = format!("%{}%", escape_like(&raw.to_lowercase()));
-            let mut stmt = db.prepare(
+                &[DbVal::from(me.as_str())],
+            )
+            .await?
+    } else {
+        let pat = format!("%{}%", escape_like(&raw.to_lowercase()));
+        relay
+            .db
+            .query_all(
                 "SELECT discord_id FROM discord_accounts
                  WHERE discord_id != ?1
                    AND (LOWER(username) LIKE ?2 ESCAPE '\\' OR LOWER(display_name) LIKE ?2 ESCAPE '\\')
                  ORDER BY last_login DESC LIMIT 20",
-            )?;
-            let rows = stmt.query_map(params![me, pat], |r| r.get::<_, String>(0))?;
-            rows.filter_map(Result::ok).collect()
-        }
+                &[DbVal::from(me.as_str()), DbVal::from(pat)],
+            )
+            .await?
     };
+    let ids: Vec<String> = rows.into_iter().map(|r| r.text(0)).collect();
     let mut users = Vec::new();
     for uid in ids {
-        let rel = relation_between(&relay, &me, &uid)?;
-        if let Some(view) = load_user_view(&relay, &uid, &device_id, "", rel, false, now)? {
+        let rel = relation_between(&relay, &me, &uid).await?;
+        if let Some(view) = load_user_view(&relay, &uid, &device_id, "", rel, false, now).await? {
             users.push(view);
         }
     }
@@ -407,47 +426,46 @@ pub async fn search_users(
 
 pub async fn list_friends(State(relay): State<Arc<Relay>>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
     let device_id = relay.device(&headers)?;
-    let me = current_discord_user(&relay, &device_id)?;
+    let me = current_discord_user(&relay, &device_id).await?;
     let caller_ip = {
-        let ip = device_public_ip(&relay, &device_id);
+        let ip = device_public_ip(&relay, &device_id).await;
         if ip.is_empty() { client_public_ip(&headers) } else { ip }
     };
     let now = now_ms();
-    let rows: Vec<(String, String, String)> = {
-        let db = relay.db();
-        let mut stmt = db.prepare(
+    let rows = relay
+        .db
+        .query_all(
             "SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END, status, requested_by
              FROM user_friends
              WHERE user_a = ?1 OR user_b = ?1
              ORDER BY updated_ms DESC",
-        )?;
-        let iter = stmt.query_map(params![me], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        iter.filter_map(Result::ok).collect()
-    };
+            &[DbVal::from(me.as_str())],
+        )
+        .await?;
     let mut friends = Vec::new();
     let mut incoming = Vec::new();
     let mut outgoing = Vec::new();
-    for (other_id, status, requested_by) in rows {
+    for r in rows {
+        let (other_id, status, requested_by) = (r.text(0), r.text(1), r.text(2));
         if status == "accepted" {
-            if let Some(view) = load_user_view(&relay, &other_id, &device_id, &caller_ip, "friend", true, now)? {
+            if let Some(view) = load_user_view(&relay, &other_id, &device_id, &caller_ip, "friend", true, now).await? {
                 friends.push(view);
             }
         } else if requested_by == me {
-            if let Some(view) = load_user_view(&relay, &other_id, &device_id, "", "sent", false, now)? {
+            if let Some(view) = load_user_view(&relay, &other_id, &device_id, "", "sent", false, now).await? {
                 outgoing.push(view);
             }
-        } else if let Some(view) = load_user_view(&relay, &other_id, &device_id, "", "received", false, now)? {
+        } else if let Some(view) = load_user_view(&relay, &other_id, &device_id, "", "received", false, now).await? {
             incoming.push(view);
         }
     }
-    let my_devices = {
-        let my_name: String = relay
-            .db()
-            .query_row("SELECT display_name FROM discord_accounts WHERE discord_id = ?1", params![me], |r| r.get(0))
-            .optional()?
-            .unwrap_or_default();
-        load_devices_for_user(&relay, &me, &my_name, &device_id, &caller_ip, now)?
-    };
+    let my_name = relay
+        .db
+        .query_opt("SELECT display_name FROM discord_accounts WHERE discord_id = ?1", &[DbVal::from(me.as_str())])
+        .await?
+        .map(|r| r.text(0))
+        .unwrap_or_default();
+    let my_devices = load_devices_for_user(&relay, &me, &my_name, &device_id, &caller_ip, now).await?;
     Ok(Json(serde_json::json!({
         "friends": friends,
         "incoming": incoming,
@@ -468,57 +486,65 @@ pub async fn request_friend(
     Json(body): Json<FriendRequestBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let device_id = relay.device(&headers)?;
-    let me = current_discord_user(&relay, &device_id)?;
+    let me = current_discord_user(&relay, &device_id).await?;
     let target_raw = body.target.trim();
     if target_raw.is_empty() {
         return Err(ApiError::bad("indiquez un pseudo ou un identifiant"));
     }
-    let target_id: Option<String> = relay
-        .db()
-        .query_row(
+    let target_id = relay
+        .db
+        .query_opt(
             "SELECT discord_id FROM discord_accounts
              WHERE discord_id = ?1 OR LOWER(username) = LOWER(?1) OR LOWER(display_name) = LOWER(?1)
              LIMIT 1",
-            params![target_raw],
-            |r| r.get(0),
+            &[DbVal::from(target_raw)],
         )
-        .optional()?;
+        .await?
+        .map(|r| r.text(0));
     let target_id = target_id.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("aucun utilisateur « {target_raw} » trouvé")))?;
     if target_id == me {
         return Err(ApiError::bad("vous ne pouvez pas vous ajouter vous-même"));
     }
     let (a, b) = canonical_pair(&me, &target_id);
     let now = now_ms();
-    let status = {
-        let db = relay.db();
-        let existing: Option<(String, String)> = db
-            .query_row(
-                "SELECT status, requested_by FROM user_friends WHERE user_a = ?1 AND user_b = ?2",
-                params![a, b],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        match existing {
-            Some((s, _)) if s == "accepted" => "accepted",
-            Some((_, requested_by)) if requested_by != me => {
-                db.execute(
+    let existing = relay
+        .db
+        .query_opt(
+            "SELECT status, requested_by FROM user_friends WHERE user_a = ?1 AND user_b = ?2",
+            &[DbVal::from(a.as_str()), DbVal::from(b.as_str())],
+        )
+        .await?;
+    let status = match existing {
+        Some(r) if r.text(0) == "accepted" => "accepted",
+        Some(r) if r.text(1) != me => {
+            relay
+                .db
+                .execute(
                     "UPDATE user_friends SET status = 'accepted', updated_ms = ?3 WHERE user_a = ?1 AND user_b = ?2",
-                    params![a, b, now],
-                )?;
-                "accepted"
-            }
-            Some(_) => "pending",
-            None => {
-                db.execute(
+                    &[DbVal::from(a.as_str()), DbVal::from(b.as_str()), DbVal::from(now)],
+                )
+                .await?;
+            "accepted"
+        }
+        Some(_) => "pending",
+        None => {
+            relay
+                .db
+                .execute(
                     "INSERT INTO user_friends (user_a, user_b, requested_by, status, updated_ms)
                      VALUES (?1, ?2, ?3, 'pending', ?4)",
-                    params![a, b, me, now],
-                )?;
-                "pending"
-            }
+                    &[
+                        DbVal::from(a.as_str()),
+                        DbVal::from(b.as_str()),
+                        DbVal::from(me.as_str()),
+                        DbVal::from(now),
+                    ],
+                )
+                .await?;
+            "pending"
         }
     };
-    let caller_ip = device_public_ip(&relay, &device_id);
+    let caller_ip = device_public_ip(&relay, &device_id).await;
     let user = load_user_view(
         &relay,
         &target_id,
@@ -527,7 +553,8 @@ pub async fn request_friend(
         if status == "accepted" { "friend" } else { "sent" },
         status == "accepted",
         now,
-    )?;
+    )
+    .await?;
     Ok(Json(serde_json::json!({ "status": status, "user": user })))
 }
 
@@ -544,31 +571,40 @@ pub async fn answer_friend(
     Json(body): Json<FriendAnswerBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let device_id = relay.device(&headers)?;
-    let me = current_discord_user(&relay, &device_id)?;
+    let me = current_discord_user(&relay, &device_id).await?;
     let (a, b) = canonical_pair(&me, body.user_id.trim());
     let now = now_ms();
-    let db = relay.db();
-    let existing: Option<(String, String)> = db
-        .query_row(
+    let existing = relay
+        .db
+        .query_opt(
             "SELECT status, requested_by FROM user_friends WHERE user_a = ?1 AND user_b = ?2",
-            params![a, b],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            &[DbVal::from(a.as_str()), DbVal::from(b.as_str())],
         )
-        .optional()?;
-    let Some((status, requested_by)) = existing else {
+        .await?;
+    let Some(r) = existing else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "demande d'ami introuvable"));
     };
+    let (status, requested_by) = (r.text(0), r.text(1));
     if !body.accept {
-        db.execute("DELETE FROM user_friends WHERE user_a = ?1 AND user_b = ?2", params![a, b])?;
+        relay
+            .db
+            .execute(
+                "DELETE FROM user_friends WHERE user_a = ?1 AND user_b = ?2",
+                &[DbVal::from(a.as_str()), DbVal::from(b.as_str())],
+            )
+            .await?;
         return Ok(Json(serde_json::json!({ "ok": true, "status": "declined" })));
     }
     if status == "pending" && requested_by == me {
         return Err(ApiError::bad("vous attendez la réponse de cet utilisateur"));
     }
-    db.execute(
-        "UPDATE user_friends SET status = 'accepted', updated_ms = ?3 WHERE user_a = ?1 AND user_b = ?2",
-        params![a, b, now],
-    )?;
+    relay
+        .db
+        .execute(
+            "UPDATE user_friends SET status = 'accepted', updated_ms = ?3 WHERE user_a = ?1 AND user_b = ?2",
+            &[DbVal::from(a.as_str()), DbVal::from(b.as_str()), DbVal::from(now)],
+        )
+        .await?;
     Ok(Json(serde_json::json!({ "ok": true, "status": "accepted" })))
 }
 
@@ -578,11 +614,15 @@ pub async fn remove_friend(
     Path(user_id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let device_id = relay.device(&headers)?;
-    let me = current_discord_user(&relay, &device_id)?;
+    let me = current_discord_user(&relay, &device_id).await?;
     let (a, b) = canonical_pair(&me, user_id.trim());
     relay
-        .db()
-        .execute("DELETE FROM user_friends WHERE user_a = ?1 AND user_b = ?2", params![a, b])?;
+        .db
+        .execute(
+            "DELETE FROM user_friends WHERE user_a = ?1 AND user_b = ?2",
+            &[DbVal::from(a.as_str()), DbVal::from(b.as_str())],
+        )
+        .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 

@@ -1,8 +1,8 @@
 //! Profils personnalisés côté serveur pour les comptes Discord MagicPlus.
 //!
-//! Tout est persisté sur le relais (SQLite) et les médias importés (avatar personnalisé,
-//! bannière, et futurs assets) sont stockés sur S3 (Garage) s'il est configuré, sinon sur le
-//! disque local du relais.
+//! Tout est persisté sur le relais (PostgreSQL en production, fallback SQLite en local) et les médias
+//! importés (avatar personnalisé, bannière, et futurs assets) sont stockés sur S3 (Garage) s'il est
+//! configuré, sinon sur le disque local du relais.
 //!
 //! Routes :
 //! - `GET    /v1/profile/me`              : profil complet du compte lié à la session d'appareil
@@ -12,7 +12,7 @@
 //! - `GET    /v1/profile/media/{id}`      : lecture publique immuable par identifiant 128 bits
 //! - `GET    /v1/users/{id}/profile`      : profil public d'un autre compte Discord
 
-use crate::{now_ms, random_hex, valid_blob_id, ApiError, ApiResult, Relay};
+use crate::{db::DbVal, now_ms, random_hex, valid_blob_id, ApiError, ApiResult, Relay};
 use axum::{
     body::Bytes,
     extract::{Path, State},
@@ -20,7 +20,6 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -115,15 +114,15 @@ pub struct ProfileUpdateRequest {
     pub profile_frame_id: Option<String>,
 }
 
-fn current_discord_user(relay: &Relay, device_id: &str) -> ApiResult<String> {
-    let user: Option<String> = relay
-        .db()
-        .query_row(
+async fn current_discord_user(relay: &Relay, device_id: &str) -> ApiResult<String> {
+    let user = relay
+        .db
+        .query_opt(
             "SELECT discord_id FROM discord_account_devices WHERE device = ?1",
-            params![device_id],
-            |r| r.get(0),
+            &[DbVal::from(device_id)],
         )
-        .optional()?;
+        .await?
+        .map(|r| r.text(0));
     user.ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "connectez-vous d'abord avec Discord"))
 }
 
@@ -237,118 +236,125 @@ fn local_media_path(relay: &Relay, id: &str) -> std::path::PathBuf {
     relay.blobs.join(format!("profile-{id}"))
 }
 
-fn ensure_profile_row(relay: &Relay, discord_id: &str) -> ApiResult<()> {
-    relay.db().execute(
-        "INSERT OR IGNORE INTO discord_profiles (discord_id, updated_ms) VALUES (?1, ?2)",
-        params![discord_id, now_ms()],
-    )?;
+async fn ensure_profile_row(relay: &Relay, discord_id: &str) -> ApiResult<()> {
+    let sql = if relay.db.is_postgres() {
+        "INSERT INTO discord_profiles (discord_id, updated_ms) VALUES (?1, ?2) ON CONFLICT (discord_id) DO NOTHING"
+    } else {
+        "INSERT OR IGNORE INTO discord_profiles (discord_id, updated_ms) VALUES (?1, ?2)"
+    };
+    relay
+        .db
+        .execute(sql, &[DbVal::from(discord_id), DbVal::from(now_ms())])
+        .await?;
     Ok(())
 }
 
-fn load_profile(relay: &Relay, discord_id: &str) -> ApiResult<ServerProfileView> {
-    ensure_profile_row(relay, discord_id)?;
-    let row = relay.db().query_row(
-        "SELECT
-             a.discord_id, a.username, a.display_name, a.avatar_url, a.created,
-             p.display_name, p.pronouns, p.custom_status, p.bio,
-             p.name_font, p.name_effect, p.name_color, p.name_color_end,
-             p.theme_primary, p.theme_accent, p.theme_angle,
-             p.avatar_media_id, p.banner_media_id,
-             p.nameplate_id, p.avatar_decoration_id, p.profile_effect_id, p.profile_frame_id,
-             p.updated_ms
-         FROM discord_accounts a
-         LEFT JOIN discord_profiles p ON p.discord_id = a.discord_id
-         WHERE a.discord_id = ?1",
-        params![discord_id],
-        |r| {
-            let discord_id: String = r.get(0)?;
-            let username: String = r.get(1)?;
-            let acc_display: String = r.get(2)?;
-            let discord_avatar: String = r.get(3)?;
-            let created_ms: i64 = r.get(4)?;
-            let prof_display: Option<String> = r.get(5)?;
-            let pronouns: Option<String> = r.get(6)?;
-            let custom_status: Option<String> = r.get(7)?;
-            let bio: Option<String> = r.get(8)?;
-            let name_font: Option<String> = r.get(9)?;
-            let name_effect: Option<String> = r.get(10)?;
-            let name_color: Option<String> = r.get(11)?;
-            let name_color_end: Option<String> = r.get(12)?;
-            let theme_primary: Option<String> = r.get(13)?;
-            let theme_accent: Option<String> = r.get(14)?;
-            let theme_angle: Option<i64> = r.get(15)?;
-            let avatar_media_id: Option<String> = r.get(16)?;
-            let banner_media_id: Option<String> = r.get(17)?;
-            let nameplate_id: Option<String> = r.get(18)?;
-            let avatar_decoration_id: Option<String> = r.get(19)?;
-            let profile_effect_id: Option<String> = r.get(20)?;
-            let profile_frame_id: Option<String> = r.get(21)?;
-            let updated_ms: Option<i64> = r.get(22)?;
+async fn load_profile(relay: &Relay, discord_id: &str) -> ApiResult<ServerProfileView> {
+    ensure_profile_row(relay, discord_id).await?;
+    let row = relay
+        .db
+        .query_opt(
+            "SELECT
+                 a.discord_id, a.username, a.display_name, a.avatar_url, a.created,
+                 p.display_name, p.pronouns, p.custom_status, p.bio,
+                 p.name_font, p.name_effect, p.name_color, p.name_color_end,
+                 p.theme_primary, p.theme_accent, p.theme_angle,
+                 p.avatar_media_id, p.banner_media_id,
+                 p.nameplate_id, p.avatar_decoration_id, p.profile_effect_id, p.profile_frame_id,
+                 p.updated_ms
+             FROM discord_accounts a
+             LEFT JOIN discord_profiles p ON p.discord_id = a.discord_id
+             WHERE a.discord_id = ?1",
+            &[DbVal::from(discord_id)],
+        )
+        .await?;
+    let Some(r) = row else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "compte introuvable"));
+    };
+    let discord_id = r.text(0);
+    let username = r.text(1);
+    let acc_display = r.text(2);
+    let discord_avatar = r.text(3);
+    let created_ms = r.int(4);
+    let prof_display = r.opt_text(5);
+    let pronouns = r.opt_text(6);
+    let custom_status = r.opt_text(7);
+    let bio = r.opt_text(8);
+    let name_font = r.opt_text(9);
+    let name_effect = r.opt_text(10);
+    let name_color = r.opt_text(11);
+    let name_color_end = r.opt_text(12);
+    let theme_primary = r.opt_text(13);
+    let theme_accent = r.opt_text(14);
+    let theme_angle = r.opt_int(15);
+    let avatar_media_id = r.opt_text(16);
+    let banner_media_id = r.opt_text(17);
+    let nameplate_id = r.opt_text(18);
+    let avatar_decoration_id = r.opt_text(19);
+    let profile_effect_id = r.opt_text(20);
+    let profile_frame_id = r.opt_text(21);
+    let updated_ms = r.opt_int(22);
 
-            let display_name = prof_display
-                .filter(|s| !s.trim().is_empty())
-                .or_else(|| (!acc_display.trim().is_empty()).then_some(acc_display))
-                .unwrap_or_else(|| username.clone());
-            let custom_avatar = avatar_media_id.as_deref().is_some_and(|s| !s.is_empty());
-            let avatar_url = if let Some(id) = avatar_media_id.as_deref().filter(|s| !s.is_empty()) {
-                format!("/v1/profile/media/{id}")
-            } else {
-                discord_avatar.clone()
-            };
-            let banner_url = banner_media_id
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(|id| format!("/v1/profile/media/{id}"));
+    let display_name = prof_display
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| (!acc_display.trim().is_empty()).then_some(acc_display))
+        .unwrap_or_else(|| username.clone());
+    let custom_avatar = avatar_media_id.as_deref().is_some_and(|s| !s.is_empty());
+    let avatar_url = if let Some(id) = avatar_media_id.as_deref().filter(|s| !s.is_empty()) {
+        format!("/v1/profile/media/{id}")
+    } else {
+        discord_avatar.clone()
+    };
+    let banner_url = banner_media_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|id| format!("/v1/profile/media/{id}"));
 
-            Ok(ServerProfileView {
-                discord_id,
-                username,
-                display_name,
-                discord_avatar_url: discord_avatar,
-                avatar_url,
-                custom_avatar,
-                banner_url,
-                pronouns: pronouns.unwrap_or_default(),
-                custom_status: custom_status.unwrap_or_default(),
-                bio: bio.unwrap_or_default(),
-                name_font: name_font.unwrap_or_else(|| "sans".to_string()),
-                name_effect: name_effect.unwrap_or_else(|| "solid".to_string()),
-                name_color: name_color.filter(|s| !s.trim().is_empty()),
-                name_color_end: name_color_end.filter(|s| !s.trim().is_empty()),
-                theme_primary: theme_primary.unwrap_or_else(|| "#1d1d1d".to_string()),
-                theme_accent: theme_accent.unwrap_or_else(|| "#121212".to_string()),
-                theme_angle: theme_angle.unwrap_or(135).clamp(0, 360),
-                nameplate_id: nameplate_id.filter(|s| !s.trim().is_empty()),
-                avatar_decoration_id: avatar_decoration_id.filter(|s| !s.trim().is_empty()),
-                profile_effect_id: profile_effect_id.filter(|s| !s.trim().is_empty()),
-                profile_frame_id: profile_frame_id.filter(|s| !s.trim().is_empty()),
-                created_ms,
-                updated_ms: updated_ms.unwrap_or(created_ms),
-            })
-        },
-    )
-    .optional()?;
-    row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "compte introuvable"))
+    Ok(ServerProfileView {
+        discord_id,
+        username,
+        display_name,
+        discord_avatar_url: discord_avatar,
+        avatar_url,
+        custom_avatar,
+        banner_url,
+        pronouns: pronouns.unwrap_or_default(),
+        custom_status: custom_status.unwrap_or_default(),
+        bio: bio.unwrap_or_default(),
+        name_font: name_font.unwrap_or_else(|| "sans".to_string()),
+        name_effect: name_effect.unwrap_or_else(|| "solid".to_string()),
+        name_color: name_color.filter(|s| !s.trim().is_empty()),
+        name_color_end: name_color_end.filter(|s| !s.trim().is_empty()),
+        theme_primary: theme_primary.unwrap_or_else(|| "#1d1d1d".to_string()),
+        theme_accent: theme_accent.unwrap_or_else(|| "#121212".to_string()),
+        theme_angle: theme_angle.unwrap_or(135).clamp(0, 360),
+        nameplate_id: nameplate_id.filter(|s| !s.trim().is_empty()),
+        avatar_decoration_id: avatar_decoration_id.filter(|s| !s.trim().is_empty()),
+        profile_effect_id: profile_effect_id.filter(|s| !s.trim().is_empty()),
+        profile_frame_id: profile_frame_id.filter(|s| !s.trim().is_empty()),
+        created_ms,
+        updated_ms: updated_ms.unwrap_or(created_ms),
+    })
 }
 
 async fn remove_media_rows(relay: &Relay, discord_id: &str, kind: &str) -> ApiResult<()> {
-    let old_rows: Vec<(String, Option<String>)> = {
-        let db = relay.db();
-        let mut stmt = db.prepare(
+    let rows = relay
+        .db
+        .query_all(
             "SELECT id, s3_key FROM profile_media WHERE discord_id = ?1 AND kind = ?2",
-        )?;
-        let rows = stmt
-            .query_map(params![discord_id, kind], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        db.execute(
+            &[DbVal::from(discord_id), DbVal::from(kind)],
+        )
+        .await?;
+    relay
+        .db
+        .execute(
             "DELETE FROM profile_media WHERE discord_id = ?1 AND kind = ?2",
-            params![discord_id, kind],
-        )?;
-        rows
-    };
-    for (id, s3_key) in old_rows {
+            &[DbVal::from(discord_id), DbVal::from(kind)],
+        )
+        .await?;
+    for r in rows {
+        let id = r.text(0);
+        let s3_key = r.opt_text(1);
         if let (Some(s3), Some(key)) = (&relay.s3, s3_key) {
             let _ = s3.delete_object(&key).await;
         }
@@ -364,8 +370,8 @@ pub async fn get_me(
     headers: HeaderMap,
 ) -> ApiResult<Json<ServerProfileView>> {
     let device_id = relay.device(&headers)?;
-    let discord_id = current_discord_user(&relay, &device_id)?;
-    Ok(Json(load_profile(&relay, &discord_id)?))
+    let discord_id = current_discord_user(&relay, &device_id).await?;
+    Ok(Json(load_profile(&relay, &discord_id).await?))
 }
 
 pub async fn get_user(
@@ -374,7 +380,7 @@ pub async fn get_user(
     Path(discord_id): Path<String>,
 ) -> ApiResult<Json<ServerProfileView>> {
     relay.device(&headers)?;
-    Ok(Json(load_profile(&relay, &discord_id)?))
+    Ok(Json(load_profile(&relay, &discord_id).await?))
 }
 
 pub async fn update_me(
@@ -383,8 +389,8 @@ pub async fn update_me(
     Json(req): Json<ProfileUpdateRequest>,
 ) -> ApiResult<Json<ServerProfileView>> {
     let device_id = relay.device(&headers)?;
-    let discord_id = current_discord_user(&relay, &device_id)?;
-    let mut current = load_profile(&relay, &discord_id)?;
+    let discord_id = current_discord_user(&relay, &device_id).await?;
+    let mut current = load_profile(&relay, &discord_id).await?;
 
     if let Some(name) = req.display_name {
         let trimmed = name.trim();
@@ -477,9 +483,9 @@ pub async fn update_me(
     }
 
     let now = now_ms();
-    {
-        let db = relay.db();
-        db.execute(
+    relay
+        .db
+        .execute(
             "UPDATE discord_profiles SET
                  display_name = ?2,
                  pronouns = ?3,
@@ -498,34 +504,37 @@ pub async fn update_me(
                  profile_frame_id = ?16,
                  updated_ms = ?17
              WHERE discord_id = ?1",
-            params![
-                discord_id,
-                current.display_name,
-                current.pronouns,
-                current.custom_status,
-                current.bio,
-                current.name_font,
-                current.name_effect,
-                current.name_color,
-                current.name_color_end,
-                current.theme_primary,
-                current.theme_accent,
-                current.theme_angle,
-                current.nameplate_id,
-                current.avatar_decoration_id,
-                current.profile_effect_id,
-                current.profile_frame_id,
-                now,
+            &[
+                DbVal::from(discord_id.as_str()),
+                DbVal::from(current.display_name.as_str()),
+                DbVal::from(current.pronouns.as_str()),
+                DbVal::from(current.custom_status.as_str()),
+                DbVal::from(current.bio.as_str()),
+                DbVal::from(current.name_font.as_str()),
+                DbVal::from(current.name_effect.as_str()),
+                DbVal::from(current.name_color.clone()),
+                DbVal::from(current.name_color_end.clone()),
+                DbVal::from(current.theme_primary.as_str()),
+                DbVal::from(current.theme_accent.as_str()),
+                DbVal::from(current.theme_angle),
+                DbVal::from(current.nameplate_id.clone()),
+                DbVal::from(current.avatar_decoration_id.clone()),
+                DbVal::from(current.profile_effect_id.clone()),
+                DbVal::from(current.profile_frame_id.clone()),
+                DbVal::from(now),
             ],
-        )?;
-        if !current.display_name.trim().is_empty() {
-            db.execute(
+        )
+        .await?;
+    if !current.display_name.trim().is_empty() {
+        relay
+            .db
+            .execute(
                 "UPDATE discord_accounts SET display_name = ?2 WHERE discord_id = ?1",
-                params![discord_id, current.display_name],
-            )?;
-        }
+                &[DbVal::from(discord_id.as_str()), DbVal::from(current.display_name.as_str())],
+            )
+            .await?;
     }
-    Ok(Json(load_profile(&relay, &discord_id)?))
+    Ok(Json(load_profile(&relay, &discord_id).await?))
 }
 
 pub async fn upload_media(
@@ -535,7 +544,7 @@ pub async fn upload_media(
     body: Bytes,
 ) -> ApiResult<Json<ServerProfileView>> {
     let device_id = relay.device(&headers)?;
-    let discord_id = current_discord_user(&relay, &device_id)?;
+    let discord_id = current_discord_user(&relay, &device_id).await?;
     let kind = valid_kind(&raw_kind)?;
     if body.is_empty() {
         return Err(ApiError::bad("image vide"));
@@ -561,26 +570,37 @@ pub async fn upload_media(
         None
     };
 
-    ensure_profile_row(&relay, &discord_id)?;
+    ensure_profile_row(&relay, &discord_id).await?;
     remove_media_rows(&relay, &discord_id, kind).await?;
-    {
-        let db = relay.db();
-        db.execute(
+    relay
+        .db
+        .execute(
             "INSERT INTO profile_media (id, discord_id, kind, content_type, size, s3_key, created_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![id, discord_id, kind, content_type, body.len() as i64, s3_key, now],
-        )?;
-        let column = if kind == "avatar" {
-            "avatar_media_id"
-        } else {
-            "banner_media_id"
-        };
-        db.execute(
+            &[
+                DbVal::from(id.as_str()),
+                DbVal::from(discord_id.as_str()),
+                DbVal::from(kind),
+                DbVal::from(content_type),
+                DbVal::from(body.len() as i64),
+                DbVal::from(s3_key),
+                DbVal::from(now),
+            ],
+        )
+        .await?;
+    let column = if kind == "avatar" {
+        "avatar_media_id"
+    } else {
+        "banner_media_id"
+    };
+    relay
+        .db
+        .execute(
             &format!("UPDATE discord_profiles SET {column} = ?2, updated_ms = ?3 WHERE discord_id = ?1"),
-            params![discord_id, id, now],
-        )?;
-    }
-    Ok(Json(load_profile(&relay, &discord_id)?))
+            &[DbVal::from(discord_id.as_str()), DbVal::from(id.as_str()), DbVal::from(now)],
+        )
+        .await?;
+    Ok(Json(load_profile(&relay, &discord_id).await?))
 }
 
 pub async fn delete_media(
@@ -589,20 +609,23 @@ pub async fn delete_media(
     Path(raw_kind): Path<String>,
 ) -> ApiResult<Json<ServerProfileView>> {
     let device_id = relay.device(&headers)?;
-    let discord_id = current_discord_user(&relay, &device_id)?;
+    let discord_id = current_discord_user(&relay, &device_id).await?;
     let kind = valid_kind(&raw_kind)?;
-    ensure_profile_row(&relay, &discord_id)?;
+    ensure_profile_row(&relay, &discord_id).await?;
     remove_media_rows(&relay, &discord_id, kind).await?;
     let column = if kind == "avatar" {
         "avatar_media_id"
     } else {
         "banner_media_id"
     };
-    relay.db().execute(
-        &format!("UPDATE discord_profiles SET {column} = NULL, updated_ms = ?2 WHERE discord_id = ?1"),
-        params![discord_id, now_ms()],
-    )?;
-    Ok(Json(load_profile(&relay, &discord_id)?))
+    relay
+        .db
+        .execute(
+            &format!("UPDATE discord_profiles SET {column} = NULL, updated_ms = ?2 WHERE discord_id = ?1"),
+            &[DbVal::from(discord_id.as_str()), DbVal::from(now_ms())],
+        )
+        .await?;
+    Ok(Json(load_profile(&relay, &discord_id).await?))
 }
 
 pub async fn get_media(
@@ -612,16 +635,15 @@ pub async fn get_media(
     if !valid_blob_id(&id) {
         return Err(ApiError::bad("identifiant de média invalide"));
     }
-    let row: Option<(String, Option<String>)> = relay
-        .db()
-        .query_row(
+    let row = relay
+        .db
+        .query_opt(
             "SELECT content_type, s3_key FROM profile_media WHERE id = ?1",
-            params![id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            &[DbVal::from(id.as_str())],
         )
-        .optional()?;
-    let (content_type, s3_key) =
-        row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "média introuvable"))?;
+        .await?;
+    let r = row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "média introuvable"))?;
+    let (content_type, s3_key) = (r.text(0), r.opt_text(1));
     let bytes = if let (Some(s3), Some(key)) = (&relay.s3, s3_key) {
         s3.get_object_bytes(&key).await.map_err(ApiError::internal)?
     } else {
