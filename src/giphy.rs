@@ -125,7 +125,7 @@ impl Engine {
         if response.status != 200 {
             bail!("{}", value["error"].as_str().unwrap_or("Recherche GIF indisponible"));
         }
-        Ok(serde_json::from_value(value["data"].clone()).context("Resultats GIF invalides")?)
+        serde_json::from_value(value["data"].clone()).context("Resultats GIF invalides")
     }
 
     /// Clé d'API GIPHY (paramètres, sinon variable d'environnement `MAGICPLUS_GIPHY_KEY`).
