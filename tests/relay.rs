@@ -214,7 +214,7 @@ fn attachments_go_through_the_relay_encrypted() {
     let photo = temp_dir("fichiers").join("vacances.bin");
     let content: Vec<u8> = (0..9 * 1024 * 1024_u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
     std::fs::write(&photo, &content).unwrap();
-    lea_pc.send_chat(&conversation, "Les photos du week-end", None, &[photo]).unwrap();
+    lea_pc.send_chat(&conversation, "Les photos du week-end", None, std::slice::from_ref(&photo)).unwrap();
 
     let received = |engine: &Engine| {
         engine
@@ -226,7 +226,12 @@ fn attachments_go_through_the_relay_encrypted() {
     wait_for("Max reçoit le fichier par le relais", Duration::from_secs(90), || received(&max).is_some());
     assert_eq!(std::fs::read(received(&max).unwrap()).unwrap(), content);
     wait_for("le Mac de Léa le reçoit aussi", Duration::from_secs(90), || received(&lea_mac).is_some());
-    assert_eq!(std::fs::read(received(&lea_mac).unwrap()).unwrap(), content);
+    let mac_copy = received(&lea_mac).unwrap();
+    assert_eq!(std::fs::read(&mac_copy).unwrap(), content);
+    assert_ne!(mac_copy, photo, "the second device must use its received copy");
+    assert_eq!(received(&lea_pc).unwrap(), photo, "the sender keeps its original file");
+    let mac_message = lea_mac.messages(&conversation, 50).into_iter().find(|m| m.text == "Les photos du week-end").unwrap();
+    assert!(mac_message.mine, "a message from another device on the same account stays mine");
 
     for engine in [lea_pc, lea_mac, max] {
         engine.shutdown();

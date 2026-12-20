@@ -2069,10 +2069,16 @@ impl Engine {
                     .attachments
                     .iter()
                     .map(|a| {
+                        // Another device on this account may have sent the message, but
+                        // its original local path only exists on the sending device.
+                        let received_path = || {
+                            let path = chat.media_path(conversation, &a.id, &a.file_name);
+                            path.exists().then_some(path)
+                        };
                         let path = if self.inner.is_own_device(&m.author) {
-                            meta.local_files.get(&a.id).map(PathBuf::from).filter(|p| p.exists())
+                            meta.local_files.get(&a.id).map(PathBuf::from).filter(|p| p.exists()).or_else(received_path)
                         } else {
-                            Some(chat.media_path(conversation, &a.id, &a.file_name)).filter(|p| p.exists())
+                            received_path()
                         };
                         AttachmentView {
                             id: a.id.clone(),
