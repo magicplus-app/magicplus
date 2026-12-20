@@ -89,7 +89,14 @@ pub struct SocialState {
     pub public_ip: String,
     pub network_sig: String,
     pub last_sync: Option<Instant>,
+    pub social_rev: Option<u64>,
     pub error: String,
+}
+
+pub(crate) enum FriendsPollResult {
+    Changed,
+    Unchanged,
+    Legacy,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -149,47 +156,33 @@ fn json_err(body: &[u8], status: u16) -> String {
 
 impl Inner {
     fn social_call(&self, method: &str, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+        self.social_call_timeout(method, path, body, 15)
+    }
+
+    fn social_call_timeout(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+        timeout_secs: u64,
+    ) -> Result<serde_json::Value> {
         let url = self.relay_url().ok_or_else(|| anyhow!("serveur non configuré"))?;
         let text = body.map(|b| b.to_string());
         let payload = text.as_ref().map(|t| (t.as_bytes(), "application/json"));
-        let response = self.relay_call(&url, method, path, payload, 15)?;
+        let response = self.relay_call(&url, method, path, payload, timeout_secs)?;
         if response.status >= 400 {
             bail!("{}", json_err(&response.body, response.status));
         }
         serde_json::from_slice(&response.body).context("réponse serveur illisible")
     }
 
-    /// Signale au relais nos adresses locales actuelles et récupère les amis + appareils du
-    /// compte + candidats IPv4 pour l'accélération directe automatique.
-    pub(crate) fn sync_social_and_network(&self) -> Result<()> {
-        let (ips, sig) = active_lan_ipv4();
-        let (name, platform) = {
-            let id = self.identity.read().unwrap_or_else(|p| p.into_inner());
-            let label = if id.pseudo.trim().is_empty() { id.name.clone() } else { id.pseudo.clone() };
-            (label, id.platform.clone())
-        };
-        let ip_strings: Vec<String> = ips.iter().map(|ip| ip.to_string()).collect();
-        let report = serde_json::json!({
-            "name": name,
-            "platform": platform,
-            "ips": ip_strings,
-            "tcpPort": self.cfg.transfer_port,
-            "discoveryPort": self.cfg.discovery_port,
-            "networkSig": sig,
-        });
-        let resp = self.social_call("POST", "/v1/network/endpoints", Some(report))?;
-        let public_ip = resp["publicIp"].as_str().unwrap_or("").to_string();
-
-        let has_discord = lock(&self.account).as_ref().is_some_and(|a| a.discord_id.is_some());
-        if !has_discord {
-            let mut st = lock(&self.social);
-            st.public_ip = public_ip;
-            st.network_sig = sig;
-            st.last_sync = Some(Instant::now());
-            return Ok(());
-        }
-
-        let data = self.social_call("GET", "/v1/friends", None)?;
+    fn apply_friends_payload(
+        &self,
+        data: &serde_json::Value,
+        public_ip: Option<String>,
+        network_sig: Option<String>,
+    ) {
+        let rev = data["rev"].as_u64();
         let friends: Vec<SocialUserView> = serde_json::from_value(data["friends"].clone()).unwrap_or_default();
         let incoming: Vec<SocialUserView> = serde_json::from_value(data["incoming"].clone()).unwrap_or_default();
         let outgoing: Vec<SocialUserView> = serde_json::from_value(data["outgoing"].clone()).unwrap_or_default();
@@ -265,15 +258,86 @@ impl Inner {
             st.incoming = incoming;
             st.outgoing = outgoing;
             st.my_devices = my_devices;
-            st.public_ip = public_ip;
-            st.network_sig = sig;
+            if let Some(ip) = public_ip {
+                st.public_ip = ip;
+            }
+            if let Some(sig) = network_sig {
+                st.network_sig = sig;
+            }
+            if rev.is_some() {
+                st.social_rev = rev;
+            }
             st.last_sync = Some(Instant::now());
             st.error.clear();
         }
         self.touch();
+        self.canonicalize_friend_chats();
         if newly_added {
             self.force_reannounce.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// Attente longue sur les changements d'amis / demandes / profils (temps réel via le relais).
+    pub(crate) fn poll_friends(&self, wait_secs: u64) -> Result<FriendsPollResult> {
+        let since = lock(&self.social).social_rev;
+        let path = match since {
+            Some(rev) => format!("/v1/friends?since={rev}&wait={wait_secs}"),
+            None => format!("/v1/friends?wait={wait_secs}"),
+        };
+        let data = self.social_call_timeout("GET", &path, None, wait_secs + 20)?;
+        let rev = data["rev"].as_u64();
+        let changed = data["changed"].as_bool();
+        match (changed, rev) {
+            (Some(false), Some(new_rev)) => {
+                lock(&self.social).social_rev = Some(new_rev);
+                Ok(FriendsPollResult::Unchanged)
+            }
+            (Some(true), Some(_)) => {
+                self.apply_friends_payload(&data, None, None);
+                let _ = self.relay_replay_history();
+                Ok(FriendsPollResult::Changed)
+            }
+            _ => {
+                // Ancien relais sans support long-poll sur /v1/friends.
+                self.apply_friends_payload(&data, None, None);
+                Ok(FriendsPollResult::Legacy)
+            }
+        }
+    }
+
+    /// Signale au relais nos adresses locales actuelles et récupère les amis + appareils du
+    /// compte + candidats IPv4 pour l'accélération directe automatique.
+    pub(crate) fn sync_social_and_network(&self) -> Result<()> {
+        let (ips, sig) = active_lan_ipv4();
+        let (name, platform) = {
+            let id = self.identity.read().unwrap_or_else(|p| p.into_inner());
+            let label = if id.pseudo.trim().is_empty() { id.name.clone() } else { id.pseudo.clone() };
+            (label, id.platform.clone())
+        };
+        let ip_strings: Vec<String> = ips.iter().map(|ip| ip.to_string()).collect();
+        let report = serde_json::json!({
+            "name": name,
+            "platform": platform,
+            "ips": ip_strings,
+            "tcpPort": self.cfg.transfer_port,
+            "discoveryPort": self.cfg.discovery_port,
+            "networkSig": sig,
+        });
+        let resp = self.social_call("POST", "/v1/network/endpoints", Some(report))?;
+        let public_ip = resp["publicIp"].as_str().unwrap_or("").to_string();
+
+        let has_discord = lock(&self.account).as_ref().is_some_and(|a| a.discord_id.is_some());
+        if !has_discord {
+            let mut st = lock(&self.social);
+            st.public_ip = public_ip;
+            st.network_sig = sig;
+            st.last_sync = Some(Instant::now());
+            return Ok(());
+        }
+
+        let data = self.social_call("GET", "/v1/friends", None)?;
+        self.apply_friends_payload(&data, Some(public_ip), Some(sig));
+        let _ = self.relay_replay_history();
         Ok(())
     }
 
@@ -303,6 +367,11 @@ impl Inner {
 }
 
 impl Engine {
+    /// Vrai pour cet appareil et pour les autres appareils du même compte.
+    pub fn is_own_device(&self, id: &str) -> bool {
+        self.inner.is_own_device(id)
+    }
+
     /// État instantané des amis, demandes et recherche (sans bloquer l'interface).
     pub fn social_snapshot(&self) -> SocialSnapshot {
         let st = lock(&self.inner.social);
@@ -406,8 +475,8 @@ impl Engine {
         Ok(())
     }
 
-    /// Ouvre ou crée la conversation privée (MP) avec un ami (inclut automatiquement tous ses
-    /// appareils et les autres appareils de notre compte).
+    /// Ouvre ou crée le message privé avec un ami. L'identifiant est dérivé des deux comptes
+    /// Discord, donc le même sur le bureau, le web et tous les appareils.
     pub fn open_friend_chat(&self, user_id: &str) -> Result<String> {
         let friend = lock(&self.inner.social)
             .friends
@@ -418,6 +487,10 @@ impl Engine {
         if friend.devices.is_empty() {
             bail!("{} n'a pas encore d'appareil connecté à MagicPlus", friend.label());
         }
+        let my_discord = lock(&self.inner.account)
+            .as_ref()
+            .and_then(|a| a.discord_id.clone())
+            .ok_or_else(|| anyhow!("connectez-vous d'abord avec Discord"))?;
         let me = self.inner.identity.read().unwrap_or_else(|p| p.into_inner()).id.clone();
         for dev in &friend.devices {
             if dev.id != me && !dev.public_key.is_empty() {
@@ -425,38 +498,36 @@ impl Engine {
                 self.inner.befriend(&dev.id, friend.label(), platform, &dev.public_key);
             }
         }
-        let mut members: Vec<String> = friend.devices.iter().map(|d| d.id.clone()).filter(|id| id != &me).collect();
-        let my_other: Vec<String> = lock(&self.inner.social)
+        let my_other: Vec<crate::protocol::MemberInfo> = lock(&self.inner.social)
             .my_devices
             .iter()
             .filter(|d| d.id != me && !d.public_key.is_empty())
-            .map(|d| d.id.clone())
+            .map(|d| crate::protocol::MemberInfo {
+                id: d.id.clone(),
+                name: if d.name.is_empty() { d.id.clone() } else { d.name.clone() },
+                platform: if d.platform.is_empty() { "Internet".into() } else { d.platform.clone() },
+                public_key: d.public_key.clone(),
+            })
             .collect();
+        let mut members = vec![self.inner.me_as_member()];
+        for dev in &friend.devices {
+            if dev.id == me || dev.public_key.is_empty() {
+                continue;
+            }
+            members.push(crate::protocol::MemberInfo {
+                id: dev.id.clone(),
+                name: friend.label().to_string(),
+                platform: if dev.platform.is_empty() { "Internet".into() } else { dev.platform.clone() },
+                public_key: dev.public_key.clone(),
+            });
+        }
         members.extend(my_other);
-        members.sort();
-        members.dedup();
-        if members.is_empty() {
+        if members.len() < 2 {
             bail!("aucun appareil joignable pour {}", friend.label());
         }
-
-        // MP direct si un seul appareil distant et aucun autre appareil de notre compte.
-        if members.len() == 1 {
-            return self.open_direct(&members[0]);
-        }
-
-        // Sinon conversation multi-appareils partagée avec l'ami (réutilisée si déjà ouverte).
-        let member_set: HashSet<&str> = members.iter().map(String::as_str).collect();
-        let friend_set: HashSet<&str> = friend.devices.iter().map(|d| d.id.as_str()).collect();
-        let existing = self.conversations().into_iter().find(|c| {
-            c.kind == crate::chat::ConversationKind::Group
-                && !c.closed
-                && c.members.iter().any(|m| friend_set.contains(m.id.as_str()))
-                && c.members.iter().all(|m| m.me || m.id == me || member_set.contains(m.id.as_str()))
-        });
-        if let Some(found) = existing {
-            return Ok(found.id);
-        }
-        self.create_group(friend.label(), &members)
+        let id = crate::chat::user_direct_id(&my_discord, &friend.id);
+        self.inner.ensure_user_direct(&id, members)?;
+        Ok(id)
     }
 
     /// Crée un groupe à partir d'une sélection d'amis (ou d'appareils hérités).

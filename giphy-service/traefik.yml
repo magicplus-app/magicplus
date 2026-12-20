@@ -1,0 +1,13 @@
+http:
+  routers:
+    magicplus-giphy-router:
+      rule: "Host(`magicplus-service.iptron.xyz`) && Path(`/v1/gifs`)"
+      priority: 200
+      service: magicplus-giphy-service
+      entryPoints:
+        - web
+  services:
+    magicplus-giphy-service:
+      loadBalancer:
+        servers:
+          - url: http://magicplus-giphy:8097

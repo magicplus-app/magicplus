@@ -37,6 +37,47 @@ impl S3Config {
             .unwrap_or(true);
         Some(Self { endpoint, region, bucket, access_key_id, secret_access_key, force_path_style })
     }
+
+    /// Configuration du bucket S3 **public** servant de CDN (ex. `magicplus-assets`).
+    /// Retourne `(config, public_base_url)`.
+    pub fn assets_from_env() -> Option<(Self, String)> {
+        let endpoint = std::env::var("ASSETS_S3_ENDPOINT")
+            .ok()
+            .or_else(|| std::env::var("S3_ENDPOINT").ok())?
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        let bucket = std::env::var("ASSETS_S3_BUCKET").ok()?.trim().to_string();
+        let access_key_id = std::env::var("ASSETS_S3_ACCESS_KEY_ID").ok()?.trim().to_string();
+        let secret_access_key = std::env::var("ASSETS_S3_SECRET_ACCESS_KEY").ok()?.trim().to_string();
+        let public_url = std::env::var("ASSETS_PUBLIC_URL")
+            .ok()?
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        if endpoint.is_empty()
+            || bucket.is_empty()
+            || access_key_id.is_empty()
+            || secret_access_key.is_empty()
+            || public_url.is_empty()
+        {
+            return None;
+        }
+        let region = std::env::var("ASSETS_S3_REGION")
+            .ok()
+            .or_else(|| std::env::var("S3_REGION").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "garage".into());
+        let force_path_style = std::env::var("ASSETS_S3_FORCE_PATH_STYLE")
+            .ok()
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
+            .unwrap_or(true);
+        Some((
+            Self { endpoint, region, bucket, access_key_id, secret_access_key, force_path_style },
+            public_url,
+        ))
+    }
 }
 
 #[derive(Clone)]
@@ -103,6 +144,7 @@ impl S3Client {
         key: &str,
         query: &[(&str, &str)],
         content_type: Option<&str>,
+        cache_control: Option<&str>,
         body: Vec<u8>,
     ) -> Result<Response> {
         let canonical_path = self.canonical_path(key);
@@ -119,6 +161,9 @@ impl S3Client {
             ("x-amz-content-sha256".to_string(), payload_hash.clone()),
             ("x-amz-date".to_string(), amz_date.clone()),
         ];
+        if let Some(cc) = cache_control {
+            signed_headers_list.push(("cache-control".to_string(), cc.to_string()));
+        }
         if let Some(ct) = content_type {
             signed_headers_list.push(("content-type".to_string(), ct.to_string()));
         }
@@ -163,6 +208,9 @@ impl S3Client {
             .header("x-amz-date", &amz_date)
             .header("x-amz-content-sha256", &payload_hash)
             .header(header::AUTHORIZATION, authorization);
+        if let Some(cc) = cache_control {
+            req = req.header(header::CACHE_CONTROL, cc);
+        }
         if let Some(ct) = content_type {
             req = req.header(header::CONTENT_TYPE, ct);
         }
@@ -173,7 +221,19 @@ impl S3Client {
     }
 
     pub async fn put_object(&self, key: &str, data: Vec<u8>, content_type: &str) -> Result<()> {
-        let resp = self.send_signed(Method::PUT, key, &[], Some(content_type), data).await?;
+        self.put_object_cached(key, data, content_type, None).await
+    }
+
+    pub async fn put_object_cached(
+        &self,
+        key: &str,
+        data: Vec<u8>,
+        content_type: &str,
+        cache_control: Option<&str>,
+    ) -> Result<()> {
+        let resp = self
+            .send_signed(Method::PUT, key, &[], Some(content_type), cache_control, data)
+            .await?;
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
@@ -183,7 +243,7 @@ impl S3Client {
     }
 
     pub async fn get_object_bytes(&self, key: &str) -> Result<Vec<u8>> {
-        let resp = self.send_signed(Method::GET, key, &[], None, Vec::new()).await?;
+        let resp = self.send_signed(Method::GET, key, &[], None, None, Vec::new()).await?;
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
@@ -193,7 +253,7 @@ impl S3Client {
     }
 
     pub async fn get_object_stream(&self, key: &str) -> Result<Response> {
-        let resp = self.send_signed(Method::GET, key, &[], None, Vec::new()).await?;
+        let resp = self.send_signed(Method::GET, key, &[], None, None, Vec::new()).await?;
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
@@ -203,7 +263,7 @@ impl S3Client {
     }
 
     pub async fn delete_object(&self, key: &str) -> Result<()> {
-        let resp = self.send_signed(Method::DELETE, key, &[], None, Vec::new()).await?;
+        let resp = self.send_signed(Method::DELETE, key, &[], None, None, Vec::new()).await?;
         let status = resp.status();
         if !status.is_success() && status.as_u16() != 404 {
             let text = resp.text().await.unwrap_or_default();
@@ -213,7 +273,9 @@ impl S3Client {
     }
 
     pub async fn create_multipart_upload(&self, key: &str, content_type: &str) -> Result<String> {
-        let resp = self.send_signed(Method::POST, key, &[("uploads", "")], Some(content_type), Vec::new()).await?;
+        let resp = self
+            .send_signed(Method::POST, key, &[("uploads", "")], Some(content_type), None, Vec::new())
+            .await?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
@@ -230,6 +292,7 @@ impl S3Client {
                 key,
                 &[("partNumber", pn.as_str()), ("uploadId", upload_id)],
                 Some("application/octet-stream"),
+                None,
                 data,
             )
             .await?;
@@ -260,6 +323,7 @@ impl S3Client {
                 key,
                 &[("uploadId", upload_id)],
                 Some("application/xml"),
+                None,
                 xml.into_bytes(),
             )
             .await?;
@@ -272,7 +336,9 @@ impl S3Client {
     }
 
     pub async fn abort_multipart_upload(&self, key: &str, upload_id: &str) -> Result<()> {
-        let resp = self.send_signed(Method::DELETE, key, &[("uploadId", upload_id)], None, Vec::new()).await?;
+        let resp = self
+            .send_signed(Method::DELETE, key, &[("uploadId", upload_id)], None, None, Vec::new())
+            .await?;
         let status = resp.status();
         if !status.is_success() && status.as_u16() != 404 {
             let text = resp.text().await.unwrap_or_default();

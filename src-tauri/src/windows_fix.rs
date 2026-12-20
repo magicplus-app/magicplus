@@ -53,6 +53,10 @@ const GW_CHILD: u32 = 5;
 const GW_HWNDNEXT: u32 = 2;
 const TME_LEAVE: u32 = 0x0000_0002;
 
+const MK_SHIFT: usize = 0x0004;
+const MK_CONTROL: usize = 0x0008;
+const VK_MENU: i32 = 0x12;
+
 const WM_NCDESTROY: u32 = 0x0082;
 const WM_SETCURSOR: u32 = 0x0020;
 const WM_MOUSEMOVE: u32 = 0x0200;
@@ -189,6 +193,7 @@ extern "system" {
     fn ScreenToClient(hwnd: Hwnd, pt: *mut Point) -> Bool;
     fn IsWindow(hwnd: Hwnd) -> Bool;
     fn TrackMouseEvent(tme: *mut TrackMouseEventStruct) -> Bool;
+    fn GetKeyState(n_virt_key: i32) -> i16;
 }
 
 #[link(name = "comctl32")]
@@ -354,6 +359,10 @@ unsafe extern "system" fn subclass_proc(
                 } else {
                     if is_screen_mouse {
                         let raw_delta = ((wp >> 16) & 0xFFFF) as u16 as i16 as f64;
+                        let fw_keys = wp & 0xFFFF;
+                        let ctrl = (fw_keys & MK_CONTROL) != 0;
+                        let shift = (fw_keys & MK_SHIFT) != 0;
+                        let alt = GetKeyState(VK_MENU) < 0;
                         let px = (raw_delta / 120.0) * 100.0;
                         let (sx, sy) = unpack_client_xy(lp);
                         let mut pt = Point { x: sx, y: sy };
@@ -367,11 +376,14 @@ unsafe extern "system" fn subclass_proc(
                             APP_HANDLE.get().and_then(|h| h.get_webview_window("main"))
                         {
                             let script = format!(
-                                "(()=>{{const d=window.devicePixelRatio||1;let el=document.elementFromPoint({x}/d,{y}/d);while(el){{const s=getComputedStyle(el);const sy={dy}!==0&&(s.overflowY==='auto'||s.overflowY==='scroll'||s.overflowY==='overlay')&&el.scrollHeight>el.clientHeight;const sx={dx}!==0&&(s.overflowX==='auto'||s.overflowX==='scroll'||s.overflowX==='overlay')&&el.scrollWidth>el.clientWidth;if(sy||sx){{el.scrollBy({dx},{dy});return;}}el=el.parentElement;}}window.scrollBy({dx},{dy});}})();",
+                                "(()=>{{const d=window.devicePixelRatio||1;const cx={x}/d,cy={y}/d;const target=document.elementFromPoint(cx,cy)||document.documentElement;const ev=new WheelEvent('wheel',{{bubbles:true,cancelable:true,composed:true,clientX:cx,clientY:cy,deltaX:{dx},deltaY:{dy},deltaMode:0,ctrlKey:{ctrl},shiftKey:{shift},altKey:{alt},metaKey:false}});const allowed=target.dispatchEvent(ev);if(!allowed||{ctrl})return;const sdx=({shift}&&{dx}===0)?{dy}:{dx};const sdy=({shift}&&{dx}===0)?0:{dy};let el=target;while(el){{if(el.nodeType===1){{const s=getComputedStyle(el);const sy=sdy!==0&&(s.overflowY==='auto'||s.overflowY==='scroll'||s.overflowY==='overlay')&&el.scrollHeight>el.clientHeight;const sx=sdx!==0&&(s.overflowX==='auto'||s.overflowX==='scroll'||s.overflowX==='overlay')&&el.scrollWidth>el.clientWidth;if(sy||sx){{el.scrollBy(sdx,sdy);return;}}}}el=el.parentElement;}}window.scrollBy(sdx,sdy);}})();",
                                 x = pt.x,
                                 y = pt.y,
                                 dx = dx,
-                                dy = dy
+                                dy = dy,
+                                ctrl = ctrl,
+                                shift = shift,
+                                alt = alt,
                             );
                             let _ = window.eval(&script);
                             return 0;

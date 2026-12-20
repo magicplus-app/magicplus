@@ -38,15 +38,17 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 pub const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS accounts (
-        username TEXT PRIMARY KEY, salt BLOB NOT NULL, auth_hash BLOB NOT NULL, recovery_hash BLOB NOT NULL,
+        username TEXT PRIMARY KEY, user_id TEXT UNIQUE, salt BLOB NOT NULL, auth_hash BLOB NOT NULL, recovery_hash BLOB NOT NULL,
         account_key TEXT NOT NULL, sign_key TEXT NOT NULL, vault BLOB NOT NULL, recovery_vault BLOB NOT NULL,
         devices_doc BLOB NOT NULL, devices_sig BLOB NOT NULL, devices_version INTEGER NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS account_devices (device TEXT PRIMARY KEY, username TEXT NOT NULL);";
 
-/// Pseudo : 3 à 32 caractères, lettres minuscules sans accent, chiffres, `_` et `.`.
+/// Pseudo : 3 à 32 caractères, lettres ASCII (A-Z, a-z), chiffres et caractères spéciaux simples (`_`, `.`, `-`).
 pub fn valid_username(name: &str) -> bool {
     (3..=32).contains(&name.len())
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
         && !name.starts_with('.')
         && !name.ends_with('.')
 }
@@ -135,6 +137,16 @@ impl Relay {
 
     /// Enregistre la liste d'appareils (et à qui appartient chaque appareil).
     async fn store_devices(&self, username: &str, list: &DeviceList, doc: &[u8], sig: &[u8]) -> ApiResult<()> {
+        let old_devices: Vec<String> = if self.cache.is_some() {
+            self.db
+                .query_all("SELECT device FROM account_devices WHERE username = ?1", &[DbVal::from(username)])
+                .await?
+                .into_iter()
+                .map(|r| r.text(0))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut stmts = Vec::with_capacity(list.devices.len() + 2);
         stmts.push(TxStmt::new(
             "UPDATE accounts SET devices_doc = ?2, devices_sig = ?3, devices_version = ?4 WHERE username = ?1",
@@ -156,11 +168,38 @@ impl Relay {
             ));
         }
         self.db.execute_tx(&stmts).await?;
+        if let Some(cache) = &self.cache {
+            let mut keys = vec![format!("account_pub:{username}")];
+            for dev in old_devices {
+                keys.push(format!("device_account:{dev}"));
+            }
+            for device in &list.devices {
+                keys.push(format!("device_account:{}", device.id));
+            }
+            cache.del_many(&keys).await;
+        }
         Ok(())
     }
 
+    async fn failure_epoch(&self, username: &str) -> u64 {
+        if let Some(cache) = &self.cache {
+            if let Some(v) = cache.get_counter(&format!("fail_ep:{username}")).await {
+                return v;
+            }
+        }
+        0
+    }
+
     /// Trop d'essais ratés récemment, depuis cet appareil ou en tout pour ce compte ?
-    fn too_many_failures(&self, username: &str, device: &str) -> bool {
+    async fn too_many_failures(&self, username: &str, device: &str) -> bool {
+        if let Some(cache) = &self.cache {
+            let ep = self.failure_epoch(username).await;
+            let acc_opt = cache.get_counter(&format!("fail:{username}:{ep}")).await;
+            let dev_opt = cache.get_counter(&format!("fail:{username}:{ep}:{device}")).await;
+            if let (Some(acc), Some(dev)) = (acc_opt, dev_opt) {
+                return dev >= MAX_FAILURES as u64 || acc >= MAX_ACCOUNT_FAILURES as u64;
+            }
+        }
         let mut failures = self.failures.lock().unwrap_or_else(|p| p.into_inner());
         failures.retain(|_, list| {
             list.retain(|at| at.elapsed() < FAILURE_WINDOW);
@@ -170,25 +209,48 @@ impl Relay {
         count(&failure_key(username, device)) >= MAX_FAILURES || count(username) >= MAX_ACCOUNT_FAILURES
     }
 
-    fn note_failure(&self, username: &str, device: &str) {
+    async fn note_failure(&self, username: &str, device: &str) {
+        if let Some(cache) = &self.cache {
+            let ep = self.failure_epoch(username).await;
+            let a = cache.incr_window(&format!("fail:{username}:{ep}"), FAILURE_WINDOW).await;
+            let b = cache.incr_window(&format!("fail:{username}:{ep}:{device}"), FAILURE_WINDOW).await;
+            if a.is_some() && b.is_some() {
+                return;
+            }
+        }
         let mut failures = self.failures.lock().unwrap_or_else(|p| p.into_inner());
         failures.entry(username.to_string()).or_default().push(Instant::now());
         failures.entry(failure_key(username, device)).or_default().push(Instant::now());
     }
 
     /// Oublie les essais ratés du compte (identifiants changés).
-    fn forget_failures(&self, username: &str) {
+    async fn forget_failures(&self, username: &str) {
+        if let Some(cache) = &self.cache {
+            let _ = cache.incr_window(&format!("fail_ep:{username}"), FAILURE_WINDOW).await;
+        }
         let prefix = failure_key(username, "");
         self.failures.lock().unwrap_or_else(|p| p.into_inner()).retain(|key, _| key != username && !key.starts_with(&prefix));
     }
 
     /// Le compte dont fait partie l'appareil de la session.
     async fn account_of(&self, device: &str) -> ApiResult<Option<String>> {
-        Ok(self
+        let key = format!("device_account:{device}");
+        if let Some(cache) = &self.cache {
+            if let Some(cached) = cache.get_string(&key).await {
+                return Ok((!cached.is_empty()).then_some(cached));
+            }
+        }
+        let owner = self
             .db
             .query_opt("SELECT username FROM account_devices WHERE device = ?1", &[DbVal::from(device)])
             .await?
-            .map(|r| r.text(0)))
+            .map(|r| r.text(0));
+        if let Some(cache) = &self.cache {
+            cache
+                .set_string(&key, owner.as_deref().unwrap_or(""), Duration::from_secs(300))
+                .await;
+        }
+        Ok(owner)
     }
 }
 
@@ -214,7 +276,7 @@ pub struct CreateAccount {
 }
 
 pub async fn create(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(request): Json<CreateAccount>) -> ApiResult<Json<serde_json::Value>> {
-    let device = relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
     if !valid_username(&request.username) {
         return Err(ApiError::bad("pseudo invalide : 3 à 32 lettres minuscules sans accent, chiffres, _ ou ."));
     }
@@ -242,14 +304,16 @@ pub async fn create(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(re
     if exists {
         return Err(ApiError::new(StatusCode::CONFLICT, "ce pseudo est déjà pris"));
     }
+    let user_id = crate::snowflake::next_id_string();
     relay
         .db
         .execute(
-            "INSERT INTO accounts (username, salt, auth_hash, recovery_hash, account_key, sign_key, vault, recovery_vault,
+            "INSERT INTO accounts (username, user_id, salt, auth_hash, recovery_hash, account_key, sign_key, vault, recovery_vault,
                                    devices_doc, devices_sig, devices_version, created)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             &[
                 DbVal::from(request.username.as_str()),
+                DbVal::from(user_id.as_str()),
                 DbVal::from(salt),
                 DbVal::from(hash("magicplus-auth", &auth)),
                 DbVal::from(hash("magicplus-recovery", &recovery)),
@@ -265,18 +329,46 @@ pub async fn create(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(re
         )
         .await?;
     relay.store_devices(&request.username, &list, &doc, &sig).await?;
-    Ok(Json(serde_json::json!({ "username": request.username })))
+    if let Some(cache) = &relay.cache {
+        cache
+            .del_many(&[
+                format!("account_salt:{}", request.username),
+                format!("account_pub:{}", request.username),
+            ])
+            .await;
+    }
+    Ok(Json(serde_json::json!({ "username": request.username, "userId": user_id })))
 }
 
 pub async fn salt(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(username): Path<String>) -> ApiResult<Json<serde_json::Value>> {
-    relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
+    relay.check_rate_limit_async(&format!("account_salt:{device}"), 20, Duration::from_secs(60)).await?;
+    let cache_key = format!("account_salt:{username}");
+    if let Some(cache) = &relay.cache {
+        if let Some(cached) = cache.get_string(&cache_key).await {
+            return if cached.is_empty() {
+                Err(ApiError::new(StatusCode::NOT_FOUND, "compte inconnu"))
+            } else {
+                Ok(Json(serde_json::json!({ "salt": cached })))
+            };
+        }
+    }
     let salt = relay
         .db
         .query_opt("SELECT salt FROM accounts WHERE username = ?1", &[DbVal::from(username.as_str())])
         .await?
         .map(|r| r.bytes(0));
-    let salt = salt.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "compte inconnu"))?;
-    Ok(Json(serde_json::json!({ "salt": B64.encode(salt) })))
+    let Some(salt) = salt else {
+        if let Some(cache) = &relay.cache {
+            cache.set_string(&cache_key, "", Duration::from_secs(60)).await;
+        }
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "compte inconnu"));
+    };
+    let encoded = B64.encode(salt);
+    if let Some(cache) = &relay.cache {
+        cache.set_string(&cache_key, &encoded, Duration::from_secs(300)).await;
+    }
+    Ok(Json(serde_json::json!({ "salt": encoded })))
 }
 
 #[derive(Serialize)]
@@ -301,8 +393,8 @@ pub struct Secret {
 
 /// Connexion (clé de connexion) ou secours (clé de secours) : renvoie le coffre correspondant.
 async fn open(relay: Arc<Relay>, headers: HeaderMap, username: String, request: Secret, recovery: bool) -> ApiResult<Json<serde_json::Value>> {
-    let device = relay.device(&headers)?;
-    if relay.too_many_failures(&username, &device) {
+    let device = relay.device_async(&headers).await?;
+    if relay.too_many_failures(&username, &device).await {
         return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "trop d'essais : réessayez dans un quart d'heure"));
     }
     let row = relay
@@ -315,7 +407,7 @@ async fn open(relay: Arc<Relay>, headers: HeaderMap, username: String, request: 
         .await?;
     let refused = || ApiError::new(StatusCode::UNAUTHORIZED, "pseudo ou mot de passe incorrect");
     let Some(r) = row else {
-        relay.note_failure(&username, &device);
+        relay.note_failure(&username, &device).await;
         return Err(refused());
     };
     let (auth_hash, recovery_hash, account_key, sign_key, vault, recovery_vault, doc, sig, version) = (
@@ -335,7 +427,7 @@ async fn open(relay: Arc<Relay>, headers: HeaderMap, username: String, request: 
         same(&hash("magicplus-auth", &key32(&request.auth_key, "clé de connexion")?), &auth_hash)
     };
     if !ok {
-        relay.note_failure(&username, &device);
+        relay.note_failure(&username, &device).await;
         return Err(refused());
     }
     let opened = Opened {
@@ -365,7 +457,7 @@ pub async fn update_devices(
     Path(username): Path<String>,
     Json(signed): Json<SignedDevices>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let device = relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
     let row = relay
         .db
         .query_opt(
@@ -405,7 +497,7 @@ pub async fn update_credentials(
     Path(username): Path<String>,
     Json(request): Json<Credentials>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let device = relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
     if relay.account_of(&device).await?.as_deref() != Some(username.as_str()) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "seul un appareil du compte peut changer son mot de passe"));
     }
@@ -445,13 +537,27 @@ pub async fn update_credentials(
             )
             .await?;
     }
-    relay.forget_failures(&username);
+    if let Some(cache) = &relay.cache {
+        cache.del(&format!("account_salt:{username}")).await;
+    }
+    relay.forget_failures(&username).await;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 /// Annuaire : clés publiques du compte et liste signée de ses appareils (pour l'ajouter en ami).
 pub async fn lookup(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(username): Path<String>) -> ApiResult<Json<serde_json::Value>> {
-    relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
+    relay.check_rate_limit_async(&format!("account_lookup:{device}"), 30, Duration::from_secs(60)).await?;
+    let cache_key = format!("account_pub:{username}");
+    if let Some(cache) = &relay.cache {
+        if let Some(cached) = cache.get_json::<serde_json::Value>(&cache_key).await {
+            return if cached.is_null() {
+                Err(ApiError::new(StatusCode::NOT_FOUND, "aucun compte à ce pseudo"))
+            } else {
+                Ok(Json(cached))
+            };
+        }
+    }
     let row = relay
         .db
         .query_opt(
@@ -459,14 +565,23 @@ pub async fn lookup(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(us
             &[DbVal::from(username.as_str())],
         )
         .await?;
-    let r = row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "aucun compte à ce pseudo"))?;
+    let Some(r) = row else {
+        if let Some(cache) = &relay.cache {
+            cache.set_json(&cache_key, &serde_json::Value::Null, Duration::from_secs(60)).await;
+        }
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "aucun compte à ce pseudo"));
+    };
     let (account_key, sign_key, doc, sig) = (r.text(0), r.text(1), r.bytes(2), r.bytes(3));
-    Ok(Json(serde_json::json!({
+    let payload = serde_json::json!({
         "username": username,
         "accountKey": account_key,
         "signKey": sign_key,
         "devices": { "doc": B64.encode(doc), "sig": B64.encode(sig) },
-    })))
+    });
+    if let Some(cache) = &relay.cache {
+        cache.set_json(&cache_key, &payload, Duration::from_secs(300)).await;
+    }
+    Ok(Json(payload))
 }
 
 #[cfg(test)]

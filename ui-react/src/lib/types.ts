@@ -1,6 +1,6 @@
 export type PageId = "chat" | "friends" | "transfers" | "clipboard";
 
-export type PresenceKind = "online" | "idle" | "dnd" | "invisible";
+export type PresenceKind = "online" | "idle" | "busy" | "dnd" | "invisible";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -11,6 +11,8 @@ export interface RelayStatus {
 }
 
 export interface AccountInfo {
+  userId?: string;
+  discordId?: string;
   username: string;
   displayName: string;
   avatarUrl: string | null;
@@ -43,6 +45,7 @@ export interface FriendDevice {
 
 export interface SocialUser {
   id: string;
+  userId?: string;
   username: string;
   displayName: string;
   avatarUrl: string;
@@ -99,7 +102,9 @@ export interface ClipboardState {
 
 export interface ConversationMember {
   id: string;
+  userId?: string;
   name: string;
+  avatarUrl?: string;
   me: boolean;
   online: boolean;
   presence: PresenceKind;
@@ -110,6 +115,7 @@ export interface ConversationSummary {
   kind: "direct" | "group";
   title: string;
   initials: string;
+  avatarUrl?: string;
   preview: string;
   timestamp: string;
   unread: number;
@@ -118,6 +124,7 @@ export interface ConversationSummary {
   closed: boolean;
   memberCount: number;
   members: ConversationMember[];
+  typing: string[];
 }
 
 export interface MessageAttachment {
@@ -137,14 +144,17 @@ export interface MessageReaction {
 export interface ChatMessage {
   id: string;
   authorId: string;
+  authorUserId?: string;
   authorName: string;
   authorInitials: string;
+  authorAvatarUrl?: string;
   me: boolean;
   text: string;
   time: string;
   edited: boolean;
   pinned: boolean;
   status: "sending" | "sent" | "delivered" | "read" | "failed";
+  uploadPending?: boolean;
   replyTo?: {
     id: string;
     author: string;
@@ -169,6 +179,16 @@ export interface AppSettings {
   pseudo: string;
   bio: string;
   pronouns: string;
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  state: "idle" | "checking" | "up-to-date" | "available" | "downloading" | "ready" | "failed";
+  progress: number;
+  error: string;
+  pageUrl: string;
+  canInstall: boolean;
 }
 
 export interface AppSnapshot {
@@ -196,6 +216,7 @@ export interface AppSnapshot {
   settings: AppSettings;
   social: SocialSnapshot;
   conversations: ConversationSummary[];
+  update?: UpdateInfo;
 }
 
 export type NameFontId =
@@ -224,6 +245,7 @@ export type NameEffectId =
 export type ProfileMediaKind = "avatar" | "banner";
 
 export interface ServerProfile {
+  userId?: string;
   discordId: string;
   username: string;
   displayName: string;

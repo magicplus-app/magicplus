@@ -7,14 +7,18 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "test:chat": "node tests/web-chat.cjs",
     "tauri": "tauri"
   },
   "dependencies": {
     "@heroui/react": "^3.2.9",
     "@heroui/styles": "^3.2.9",
+    "@noble/ciphers": "^2.5.0",
     "@tauri-apps/api": "^2.9.0",
+    "emojibase-data": "^18.0.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@iconify-json/gravity-ui": "^1.2.16",

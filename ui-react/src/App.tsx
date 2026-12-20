@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getTransport, type MagicPlusTransport } from "./lib/transport";
+import { toast } from "@heroui/react";
+import { getTransport, isTauriRuntime, type MagicPlusTransport } from "./lib/transport";
 import type { AppSnapshot, ChatMessage, PageId, ServerProfile, ThemeMode } from "./lib/types";
 import { fallbackProfileFromAccount } from "./lib/profileAssets";
 import { AppShell } from "./components/AppShell";
@@ -10,6 +11,7 @@ import { TransfersView } from "./components/TransfersView";
 import { ClipboardView } from "./components/ClipboardView";
 import { SettingsModal } from "./components/SettingsView";
 import { ProfileEditorModal } from "./components/ProfileEditorModal";
+import { MediaViewerProvider } from "./components/MediaViewerModal";
 import { MagicPlusLogo } from "./components/MagicPlusLogo";
 
 const LOADING_PHRASES = [
@@ -31,6 +33,9 @@ const LOADING_PHRASES = [
 ];
 
 function getInitialLoadingPhrase(): string {
+  if (!isTauriRuntime()) {
+    return "Chargement de la ressource...";
+  }
   if (typeof window !== "undefined") {
     const existing = (window as { __mpLoadingPhrase?: string }).__mpLoadingPhrase;
     if (existing) return existing;
@@ -87,30 +92,50 @@ export function App() {
   const [socialBusy, setSocialBusy] = useState(false);
   const [netBusy, setNetBusy] = useState(false);
   const [newGroupSignal, setNewGroupSignal] = useState(0);
-  const [toast, setToast] = useState<string | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3500);
-  }, []);
+  const showToast = useCallback(
+    (msg: string, variant: "default" | "success" | "danger" = "default") => {
+      if (variant === "success") {
+        toast.success(msg, { timeout: 3500 });
+      } else if (variant === "danger") {
+        toast.danger(msg, { timeout: 4500 });
+      } else {
+        toast(msg, { timeout: 3500 });
+      }
+    },
+    []
+  );
 
+  const reloadVersion = useRef(0);
   const activeConvRef = useRef<string | null>(null);
   activeConvRef.current = activeConvId;
 
   const reload = useCallback(async (tr: MagicPlusTransport, convId: string | null) => {
+    const version = ++reloadVersion.current;
     const snap = await tr.getSnapshot();
+    if (version !== reloadVersion.current) return;
     setSnapshot(snap);
     setLocalTheme(snap.settings.theme);
     applyDocumentTheme(snap.settings.theme);
-    const chosen = convId ?? activeConvRef.current ?? snap.conversations[0]?.id ?? null;
+    const requested = convId ?? activeConvRef.current ?? snap.conversations[0]?.id ?? null;
+    const chosen =
+      requested && snap.conversations.some((c) => c.id === requested)
+        ? requested
+        : snap.conversations[0]?.id ?? null;
     if (chosen) {
-      setActiveConvId((prev) => prev ?? chosen);
+      activeConvRef.current = chosen;
+      setActiveConvId(chosen);
       try {
         const list = await tr.getMessages(chosen);
+        if (version !== reloadVersion.current || (activeConvRef.current && activeConvRef.current !== chosen)) return;
         setMessages(list);
+        void tr.markRead(chosen);
       } catch {
-        setMessages([]);
+        if (version === reloadVersion.current) setMessages([]);
       }
+    } else {
+      setActiveConvId(null);
+      setMessages([]);
     }
   }, []);
 
@@ -173,7 +198,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [transport, snapshot?.account?.username, snapshot?.account?.isDiscord]);
+  }, [transport, snapshot?.account?.userId, snapshot?.account?.username, snapshot?.account?.displayName, snapshot?.account?.avatarUrl, snapshot?.settings.bio, snapshot?.settings.pronouns, snapshot?.social, snapshot?.account?.isDiscord]);
 
   useEffect(() => {
     if (!transport || !activeConvId) return;
@@ -241,29 +266,38 @@ export function App() {
   const runAction = async (fn: () => Promise<void>, successMsg?: string) => {
     try {
       await fn();
-      if (successMsg) showToast(successMsg);
-      await reload(transport, activeConvId);
+      if (successMsg) showToast(successMsg, "success");
+      await reload(transport, activeConvRef.current);
+      return true;
     } catch (e) {
-      showToast(e instanceof Error ? e.message : "Action impossible");
+      showToast(e instanceof Error ? e.message : "Action impossible", "danger");
+      return false;
+    }
+  };
+
+  const openProfileEditor = () => {
+    setProfileEditorOpen(true);
+    if (snapshot.account?.isDiscord) {
+      void transport
+        .getMyProfile()
+        .then((prof) => setServerProfile(prof))
+        .catch(() => {});
     }
   };
 
   return (
-    <>
+    <MediaViewerProvider
+      onOpenExternalUrl={(url) => transport.openExternalUrl(url)}
+      onCopyText={(text) => transport.copyText(text)}
+      onSaveMedia={(url, name) => transport.saveMediaFromUrl(url, name)}
+      onNotify={showToast}
+    >
     <AppShell
       page={page}
       onNavigate={setPage}
       settingsOpen={settingsOpen}
       onOpenSettings={() => setSettingsOpen(true)}
-      onOpenProfileEditor={() => {
-        setProfileEditorOpen(true);
-        if (snapshot.account?.isDiscord) {
-          void transport
-            .getMyProfile()
-            .then((prof) => setServerProfile(prof))
-            .catch(() => {});
-        }
-      }}
+      onOpenProfileEditor={openProfileEditor}
       unreadChat={snapshot.chatUnread}
       pendingFriends={snapshot.social.incoming.length}
       directLanCount={snapshot.directLanCount}
@@ -287,15 +321,30 @@ export function App() {
           friends={snapshot.social.friends}
           activeId={activeConvId}
           messages={messages}
-          onSelect={setActiveConvId}
+          getFilePreviewUrl={transport.getFilePreviewUrl}
+          searchGifs={transport.searchGifs}
+          sendGif={transport.sendGif}
+          onSelect={(id) => {
+            activeConvRef.current = id;
+            ++reloadVersion.current;
+            setMessages([]);
+            setActiveConvId(id);
+          }}
           onSend={async (cid, text, replyTo) => {
-            await runAction(() => transport.sendMessage(cid, text, replyTo));
+            return runAction(() => transport.sendMessage(cid, text, replyTo));
           }}
           onAttach={async (cid, text) => {
-            await runAction(() => transport.attachAndSend(cid, text));
+            try {
+              const sent = await transport.attachAndSend(cid, text);
+              if (sent) await reload(transport, activeConvRef.current);
+              return sent;
+            } catch (e) {
+              showToast(e instanceof Error ? e.message : "Envoi impossible", "danger");
+              return false;
+            }
           }}
           onEdit={async (cid, mid, text) => {
-            await runAction(() => transport.editMessage(cid, mid, text));
+            return runAction(() => transport.editMessage(cid, mid, text));
           }}
           onDelete={async (cid, mid) => {
             await runAction(() => transport.deleteMessage(cid, mid));
@@ -328,6 +377,17 @@ export function App() {
             await runAction(() => transport.leaveGroup(cid), "Groupe quitté");
             setActiveConvId(null);
           }}
+          onTyping={(cid) => {
+            void transport.notifyTyping(cid);
+          }}
+          onOpenProfile={async (userId) => {
+            try {
+              return await transport.getUserProfile(userId);
+            } catch (e) {
+              showToast(e instanceof Error ? e.message : "Profil introuvable", "danger");
+              return null;
+            }
+          }}
           openNewGroupSignal={newGroupSignal}
           onConsumeNewGroupSignal={() => setNewGroupSignal(0)}
           onGoToFriends={() => setPage("friends")}
@@ -338,24 +398,16 @@ export function App() {
         <FriendsView
           social={snapshot.social}
           busy={socialBusy}
-          onSearch={(q) => {
+          onAdd={async (target) => {
             setSocialBusy(true);
-            void transport
-              .searchUsers(q)
-              .then(() => reload(transport, activeConvId))
-              .catch((e) => showToast(e instanceof Error ? e.message : "Recherche impossible"))
-              .finally(() => setSocialBusy(false));
-          }}
-          onAdd={(target) => {
-            setSocialBusy(true);
-            void transport
-              .sendFriendRequest(target)
-              .then((msg) => {
-                showToast(msg);
-                return reload(transport, activeConvId);
-              })
-              .catch((e) => showToast(e instanceof Error ? e.message : "Ajout impossible"))
-              .finally(() => setSocialBusy(false));
+            try {
+              const msg = await transport.sendFriendRequest(target);
+              showToast(msg, "success");
+              await reload(transport, activeConvId);
+              return msg;
+            } finally {
+              setSocialBusy(false);
+            }
           }}
           onAnswer={(uid, accept) =>
             void runAction(
@@ -372,7 +424,9 @@ export function App() {
                 setPage("chat");
                 return reload(transport, cid);
               })
-              .catch((e) => showToast(e instanceof Error ? e.message : "Ouverture impossible"));
+              .catch((e) =>
+                showToast(e instanceof Error ? e.message : "Ouverture impossible", "danger")
+              );
           }}
           onNewGroup={() => {
             setPage("chat");
@@ -395,13 +449,13 @@ export function App() {
           onSendPaths={async (paths, peerIds) => {
             await runAction(async () => {
               const count = await transport.sendPaths(paths, peerIds);
-              showToast(count > 1 ? `${count} fichiers envoyés` : "Fichier envoyé");
+              showToast(count > 1 ? `${count} fichiers envoyés` : "Fichier envoyé", "success");
             });
           }}
           onSendClipboardFile={async (name, b64, peerIds) => {
             await runAction(async () => {
               await transport.sendClipboardFile(name, b64, peerIds);
-              showToast(`${name} envoyé`);
+              showToast(`${name} envoyé`, "success");
             });
           }}
           onSendToConversation={async (cid, path) => {
@@ -431,6 +485,10 @@ export function App() {
       <SettingsModal
         isOpen={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        onEditProfile={() => {
+          setSettingsOpen(false);
+          openProfileEditor();
+        }}
         snapshot={snapshot}
         onSaveProfile={async (data) => {
           await runAction(() => transport.saveProfile(data));
@@ -454,10 +512,10 @@ export function App() {
           void transport
             .refreshNetwork()
             .then(() => {
-              showToast("Réseau actualisé");
+              showToast("Réseau actualisé", "success");
               return reload(transport, activeConvId);
             })
-            .catch((e) => showToast(e instanceof Error ? e.message : "Erreur réseau"))
+            .catch((e) => showToast(e instanceof Error ? e.message : "Erreur réseau", "danger"))
             .finally(() => setNetBusy(false));
         }}
         onAllowFirewall={() => void runAction(() => transport.allowFirewall())}
@@ -472,11 +530,16 @@ export function App() {
               setPage("chat");
               return reload(transport, cid);
             })
-            .catch((e) => showToast(e instanceof Error ? e.message : "Ouverture impossible"));
+            .catch((e) =>
+              showToast(e instanceof Error ? e.message : "Ouverture impossible", "danger")
+            );
         }}
         onLogout={async () => {
           await runAction(() => transport.logout());
         }}
+        onCheckUpdate={() => void runAction(() => transport.checkUpdate())}
+        onDownloadUpdate={() => void runAction(() => transport.downloadUpdate())}
+        onInstallUpdate={() => void runAction(() => transport.installUpdate())}
       />
 
       <ProfileEditorModal
@@ -500,14 +563,15 @@ export function App() {
         onSave={async (patch) => {
           const updated = await transport.updateMyProfile(patch);
           setServerProfile(updated);
-          showToast("Profil enregistré sur le serveur");
+          showToast("Profil enregistré sur le serveur", "success");
           await reload(transport, activeConvId);
         }}
         onUploadMediaBytes={async (kind, dataBase64) => {
           const updated = await transport.uploadProfileMediaBytes(kind, dataBase64);
           setServerProfile(updated);
           showToast(
-            kind === "avatar" ? "Avatar envoyé sur le serveur" : "Bannière envoyée sur le serveur"
+            kind === "avatar" ? "Avatar envoyé sur le serveur" : "Bannière envoyée sur le serveur",
+            "success"
           );
           await reload(transport, activeConvId);
           return updated;
@@ -515,19 +579,13 @@ export function App() {
         onDeleteMedia={async (kind) => {
           const updated = await transport.deleteProfileMedia(kind);
           setServerProfile(updated);
-          showToast(kind === "avatar" ? "Avatar Discord restauré" : "Bannière retirée");
+          showToast(kind === "avatar" ? "Avatar Discord restauré" : "Bannière retirée", "success");
           await reload(transport, activeConvId);
           return updated;
         }}
       />
-
-      {toast && (
-        <div className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-[8px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-4 py-2.5 text-[13px] font-medium text-[var(--mp-ink)] shadow-lg">
-          {toast}
-        </div>
-      )}
     </AppShell>
     {renderSplash()}
-    </>
+    </MediaViewerProvider>
   );
 }

@@ -1,5 +1,17 @@
-import { useMemo, useState } from "react";
-import { Button, Chip, Dropdown, Label, SearchField, Tabs } from "@heroui/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Button,
+  Chip,
+  Dropdown,
+  FieldError,
+  Input,
+  Label,
+  SearchField,
+  Spinner,
+  Tabs,
+  TextField,
+  toast,
+} from "@heroui/react";
 import {
   Check,
   Laptop,
@@ -18,10 +30,26 @@ import { Mascot, type MascotPose } from "./Mascot";
 
 type FriendTab = "online" | "all" | "pending" | "add";
 
+const EXACT_ID_RE = /^[0-9]{5,24}$/;
+const EXACT_USERNAME_RE = /^(?!\.)[A-Za-z0-9._-]{3,32}(?<!\.)$/;
+
+function cleanFriendTarget(raw: string): string {
+  const trimmed = raw.trim();
+  return trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
+}
+
+function validateFriendTarget(raw: string): string | null {
+  const cleaned = cleanFriendTarget(raw);
+  if (!cleaned) return "Saisissez un nom d'utilisateur exact ou un identifiant.";
+  if (EXACT_ID_RE.test(cleaned) || EXACT_USERNAME_RE.test(cleaned)) {
+    return null;
+  }
+  return "Caractères autorisés : A-Z, 0-9, ., _, - (3 à 32 caractères, sans point au début ni à la fin) ou identifiant numérique.";
+}
+
 export function FriendsView({
   social,
   busy,
-  onSearch,
   onAdd,
   onAnswer,
   onRemove,
@@ -30,8 +58,7 @@ export function FriendsView({
 }: {
   social: SocialSnapshot;
   busy: boolean;
-  onSearch: (query: string) => void;
-  onAdd: (target: string) => void;
+  onAdd: (target: string) => Promise<string>;
   onAnswer: (userId: string, accept: boolean) => void;
   onRemove: (userId: string) => void;
   onMessage: (userId: string) => void;
@@ -39,7 +66,38 @@ export function FriendsView({
 }) {
   const [tab, setTab] = useState<FriendTab>("online");
   const [filterQuery, setFilterQuery] = useState("");
-  const [addQuery, setAddQuery] = useState("");
+  const [addTarget, setAddTarget] = useState("");
+  const lastSocialErrorRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!social.error) {
+      lastSocialErrorRef.current = null;
+      return;
+    }
+    if (social.error !== lastSocialErrorRef.current) {
+      lastSocialErrorRef.current = social.error;
+      toast.danger(social.error, { timeout: 5000 });
+    }
+  }, [social.error]);
+
+  const trimmedAdd = cleanFriendTarget(addTarget);
+  const formatError = trimmedAdd ? validateFriendTarget(addTarget) : null;
+
+  const submitAdd = async () => {
+    const err = validateFriendTarget(addTarget);
+    if (err) {
+      toast.danger(err, { timeout: 4500 });
+      return;
+    }
+    try {
+      await onAdd(trimmedAdd);
+      setAddTarget("");
+    } catch (e) {
+      toast.danger(e instanceof Error ? e.message : "Impossible d'envoyer la demande.", {
+        timeout: 4500,
+      });
+    }
+  };
 
   const onlineFriends = useMemo(
     () => social.friends.filter((f) => f.online),
@@ -272,19 +330,6 @@ export function FriendsView({
               </Tabs.List>
             </Tabs.ListContainer>
           </Tabs>
-
-          <Button
-            size="sm"
-            variant={tab === "add" ? "outline" : "primary"}
-            onPress={() => {
-              setTab("add");
-              if (social.search.length === 0) onSearch(addQuery);
-            }}
-            className="h-8 shrink-0"
-          >
-            <Plus size={14} />
-            Ajouter
-          </Button>
         </div>
 
         <Button size="sm" variant="outline" onPress={onNewGroup} className="shrink-0">
@@ -297,80 +342,96 @@ export function FriendsView({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Colonne principale */}
         <div className="mp-scroll flex-1 overflow-y-auto px-5 py-4 sm:px-6">
-          {social.error && (
-            <div className="mb-4 rounded-[8px] border border-[var(--mp-danger)]/35 bg-[var(--mp-danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--mp-danger-ink)]">
-              {social.error}
-            </div>
-          )}
-
           {/* Onglet Ajouter */}
           {tab === "add" ? (
-            <div key="add" className="mp-tab-fade max-w-[780px] space-y-5">
+            <div key="add" className="mp-tab-fade w-full space-y-5">
               <div>
                 <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-[var(--mp-ink)]">
                   Ajouter un ami
                 </h2>
                 <p className="mt-1 text-[13px] text-[var(--mp-muted)]">
-                  Recherchez un contact par pseudo ou nom affiché pour l'inviter sur MagicPlus.
+                  Saisissez son nom d'utilisateur exact ou son identifiant numérique pour lui envoyer
+                  une demande d'ami.
                 </p>
               </div>
 
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  onSearch(addQuery);
+                  void submitAdd();
                 }}
-                className="flex flex-wrap items-center gap-2.5"
+                className="flex flex-wrap items-start gap-2.5"
               >
-                <SearchField
-                  value={addQuery}
-                  onChange={setAddQuery}
-                  onSubmit={(val) => onSearch(val)}
-                  aria-label="Rechercher un utilisateur"
-                  className="min-w-[220px] flex-1"
+                <TextField
+                  value={addTarget}
+                  onChange={setAddTarget}
+                  isInvalid={Boolean(formatError)}
+                  name="friendTarget"
+                  className="min-w-[240px] flex-1"
                 >
-                  <SearchField.Group className="h-9 rounded-lg">
-                    <SearchField.SearchIcon />
-                    <SearchField.Input
-                      placeholder="Saisissez un pseudo ou un nom…"
-                      className="text-[13px]"
-                    />
-                    <SearchField.ClearButton />
-                  </SearchField.Group>
-                </SearchField>
-                <Button type="submit" variant="primary" size="sm" isPending={busy} className="h-9">
-                  Rechercher
+                  <Label className="sr-only">Nom d'utilisateur ou identifiant exact</Label>
+                  <Input
+                    placeholder="ex. zyno01 ou 123456789012345678"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="h-9 text-[13px]"
+                  />
+                  {formatError && (
+                    <FieldError className="mt-1.5 text-[12px]">{formatError}</FieldError>
+                  )}
+                </TextField>
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  isPending={busy}
+                  isDisabled={!trimmedAdd || Boolean(formatError)}
+                  className="h-9 shrink-0"
+                >
+                  {({ isPending }) => (
+                    <>
+                      <span className={isPending ? "invisible" : undefined}>
+                        Envoyer une demande
+                      </span>
+                      {isPending && (
+                        <Spinner
+                          size="sm"
+                          color="current"
+                          className="pointer-events-none absolute text-white"
+                        />
+                      )}
+                    </>
+                  )}
                 </Button>
               </form>
-
-              <div>
-                <p className="mb-2 text-[12.5px] font-medium text-[var(--mp-muted)]">
-                  Résultats · {social.search.length}
-                </p>
-                {social.search.length === 0
-                  ? emptyState(
-                      "Aucun résultat",
-                      "Tapez un pseudo ou un nom affiché pour trouver des utilisateurs MagicPlus.",
-                      addQuery.trim() ? "not-found" : "search"
-                    )
-                  : social.search.map(renderPendingOrSearchRow)}
-              </div>
             </div>
           ) : (
             <div className="space-y-4">
-              {/* Barre de recherche HeroUI pleine largeur */}
-              <SearchField
-                value={filterQuery}
-                onChange={setFilterQuery}
-                aria-label="Filtrer la liste d'amis"
-                className="w-full"
-              >
-                <SearchField.Group className="h-9 rounded-lg">
-                  <SearchField.SearchIcon />
-                  <SearchField.Input placeholder="Rechercher" className="text-[13px]" />
-                  <SearchField.ClearButton />
-                </SearchField.Group>
-              </SearchField>
+              {/* Barre de recherche HeroUI + bouton Ajouter un ami */}
+              <div className="flex items-center gap-2.5">
+                <SearchField
+                  value={filterQuery}
+                  onChange={setFilterQuery}
+                  aria-label="Filtrer la liste d'amis"
+                  className="min-w-0 flex-1"
+                >
+                  <SearchField.Group className="h-9 rounded-lg">
+                    <SearchField.SearchIcon />
+                    <SearchField.Input placeholder="Rechercher" className="text-[13px]" />
+                    <SearchField.ClearButton />
+                  </SearchField.Group>
+                </SearchField>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onPress={() => setTab("add")}
+                  className="h-9 shrink-0"
+                >
+                  <Plus size={14} />
+                  Ajouter
+                </Button>
+              </div>
 
               {/* Bandeau demandes reçues */}
               {tab !== "pending" && social.incoming.length > 0 && (
@@ -405,10 +466,7 @@ export function FriendsView({
                         !filterQuery
                           ? {
                               label: "Ajouter un ami",
-                              onPress: () => {
-                                setTab("add");
-                                onSearch("");
-                              },
+                              onPress: () => setTab("add"),
                             }
                           : undefined
                       )
@@ -427,15 +485,12 @@ export function FriendsView({
                         filterQuery ? "Aucun ami trouvé" : "Aucun ami pour le moment",
                         filterQuery
                           ? "Essayez une autre recherche."
-                          : "Recherchez vos proches par pseudo pour démarrer une discussion ou un groupe chiffré.",
+                          : "Ajoutez vos proches par nom d'utilisateur exact ou identifiant pour démarrer une discussion ou un groupe chiffré.",
                         filterQuery ? "not-found" : "sad",
                         !filterQuery
                           ? {
                               label: "Ajouter un ami",
-                              onPress: () => {
-                                setTab("add");
-                                onSearch("");
-                              },
+                              onPress: () => setTab("add"),
                             }
                           : undefined
                       )

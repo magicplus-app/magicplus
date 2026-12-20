@@ -1,29 +1,54 @@
 import { Avatar, Badge } from "@heroui/react";
 import type { PresenceKind } from "../lib/types";
+import { MagicPlusLogo } from "./MagicPlusLogo";
 
-const AVATAR_TONES = [
-  "bg-[#e8eefb] text-[#1d4ed8] dark:bg-[#1a2540] dark:text-[#7da6ff]",
-  "bg-[#e7f5ee] text-[#15803d] dark:bg-[#14281d] dark:text-[#5ad17a]",
-  "bg-[#f3edf9] text-[#6d28d9] dark:bg-[#241a33] dark:text-[#b794f4]",
-  "bg-[#fdf1e6] text-[#b45309] dark:bg-[#2e1f12] dark:text-[#f6ad55]",
-  "bg-[#fcebf0] text-[#be185d] dark:bg-[#2d1721] dark:text-[#f687b3]",
-  "bg-[#e6f3f5] text-[#0e7490] dark:bg-[#14272c] dark:text-[#56c5d8]",
-];
+/**
+ * Les 4 couleurs de marque MagicPlus (bleu, rouge, vert, jaune),
+ * reprises exactement depuis les tokens CSS `--mp-brand`, `--mp-danger`,
+ * `--mp-lan` et `--mp-warning`.
+ */
+export const BRAND_AVATAR_TONES = [
+  "bg-[#4462f5] text-white", // Bleu de marque (--mp-brand)
+  "bg-[#9f3e3e] text-white", // Rouge (--mp-danger)
+  "bg-[#3e9f67] text-white", // Vert (--mp-lan)
+  "bg-[#db9647] text-white", // Jaune (--mp-warning)
+] as const;
 
-function toneFor(seed: string): string {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+export function brandAvatarToneFor(seed: string): string {
+  const normalized = seed.trim().toLowerCase() || "magicplus";
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < normalized.length; i++) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
   }
-  return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length];
+  return BRAND_AVATAR_TONES[(hash >>> 0) % BRAND_AVATAR_TONES.length];
 }
 
-export function presenceColor(presence: PresenceKind | "offline"): "success" | "warning" | "danger" | "default" {
+export function presenceLabel(presence: PresenceKind | "offline"): string {
+  switch (presence) {
+    case "online":
+      return "En ligne";
+    case "idle":
+      return "Inactif";
+    case "busy":
+      return "Occupé";
+    case "dnd":
+      return "Ne pas déranger";
+    case "invisible":
+    case "offline":
+    default:
+      return "Hors ligne";
+  }
+}
+
+export function presenceColor(presence: PresenceKind | "offline"): "success" | "warning" | "danger" | "accent" | "default" {
   switch (presence) {
     case "online":
       return "success";
     case "idle":
       return "warning";
+    case "busy":
+      return "accent";
     case "dnd":
       return "danger";
     default:
@@ -37,6 +62,8 @@ export function presenceDotClass(presence: PresenceKind | "offline"): string {
       return "bg-[var(--mp-lan)]";
     case "idle":
       return "bg-[var(--mp-warning)]";
+    case "busy":
+      return "bg-[var(--mp-busy)]";
     case "dnd":
       return "bg-[var(--mp-danger)]";
     default:
@@ -46,7 +73,7 @@ export function presenceDotClass(presence: PresenceKind | "offline"): string {
 
 export function AvatarWithStatus({
   name,
-  initials,
+  initials: _initials,
   src,
   size = "md",
   showStatus = false,
@@ -64,11 +91,12 @@ export function AvatarWithStatus({
   ringColor?: string;
 }) {
   const effective: PresenceKind | "offline" = presence ?? (online ? "online" : "offline");
+  const logoSize = size === "lg" ? 23 : size === "md" ? 19 : 15;
   const avatar = (
     <Avatar size={size} className="shrink-0 rounded-full">
       {src ? <Avatar.Image src={src} alt={name} className="rounded-full object-cover" /> : null}
-      <Avatar.Fallback className={`rounded-full font-semibold text-[11px] ${toneFor(name)}`}>
-        {initials.slice(0, 2).toUpperCase()}
+      <Avatar.Fallback className={`rounded-full ${brandAvatarToneFor(name)}`}>
+        <MagicPlusLogo size={logoSize} />
       </Avatar.Fallback>
     </Avatar>
   );
@@ -81,10 +109,14 @@ export function AvatarWithStatus({
   return (
     <Badge.Anchor className="shrink-0">
       {avatar}
-      <span
-        aria-hidden="true"
-        style={{ boxShadow: `0 0 0 2px ${ringColor}` }}
-        className={`pointer-events-none absolute -bottom-0.5 -right-0.5 rounded-full ${dotSize} ${presenceDotClass(effective)}`}
+      <Badge
+        placement="bottom-right"
+        size="sm"
+        color={presenceColor(effective)}
+        className={`${dotSize} min-h-0 min-w-0 rounded-full border-2 p-0 ${presenceDotClass(effective)}`}
+        style={{ borderColor: ringColor }}
+        title={presenceLabel(effective)}
+        aria-label={presenceLabel(effective)}
       />
     </Badge.Anchor>
   );

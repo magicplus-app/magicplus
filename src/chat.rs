@@ -275,6 +275,14 @@ pub fn direct_id(a: &str, b: &str) -> String {
     format!("d-{hex}")
 }
 
+/// Identifiant d'un message privé entre deux comptes Discord : stable quel que soit l'appareil.
+pub fn user_direct_id(a: &str, b: &str) -> String {
+    let (first, second) = if a <= b { (a, b) } else { (b, a) };
+    let digest = Sha256::digest(format!("user|{first}|{second}").as_bytes());
+    let hex: String = digest.iter().take(12).map(|byte| format!("{byte:02x}")).collect();
+    format!("u-{hex}")
+}
+
 fn attachment_kind(path: &Path) -> AttachmentKind {
     let extension = path
         .extension()
@@ -314,11 +322,19 @@ impl ChatStore {
             let path = dir.join(EVENTS_DIR).join(format!("{}.jsonl", conversation.meta.id));
             if let Ok(raw) = fs::read_to_string(path) {
                 for line in raw.lines() {
-                    if let Ok(stored) = serde_json::from_str::<Stored>(line) {
+                    if let Ok(mut stored) = serde_json::from_str::<Stored>(line) {
+                        if conversation.meta.id.starts_with("u-")
+                            && matches!(stored.event.kind, ChatKind::GroupUpdate { .. } | ChatKind::AddMembers { .. } | ChatKind::Leave)
+                        {
+                            stored.note = None;
+                        }
                         apply_to_messages(&mut conversation.messages, &stored);
                         conversation.events.push(stored);
                     }
                 }
+                conversation.messages.sort_by(|a, b| {
+                    (a.sent_ms, a.lamport, a.author.as_str(), a.id.as_str()).cmp(&(b.sent_ms, b.lamport, b.author.as_str(), b.id.as_str()))
+                });
             }
             conversations.insert(conversation.meta.id.clone(), conversation);
         }
@@ -363,7 +379,9 @@ impl ChatStore {
             members.iter().find(|m| m.id == id).map(|m| m.name.clone()).unwrap_or_else(|| "Un membre".to_string())
         };
         let mut note = None;
+        let user_dm = meta.id.starts_with("u-");
         match &event.kind {
+            ChatKind::GroupUpdate { .. } | ChatKind::AddMembers { .. } | ChatKind::Leave if user_dm => {}
             ChatKind::GroupUpdate { name, members } if author == meta.creator => {
                 let creator = name_of(members, author);
                 let first = event.seq == 1 || meta.members.is_empty();
@@ -431,6 +449,46 @@ impl ChatStore {
         let me = self.me.clone();
         self.record(conversation_id, &me, event.clone());
         Ok(event)
+    }
+
+    /// Déplace les messages d'un ancien fil vers le MP canonique, sans les événements de groupe.
+    fn absorb_into(&mut self, from: &str, into: &str) {
+        let Some(old) = self.conversations.remove(from) else { return };
+        let me = self.me.clone();
+        let left = self.conversations.get(into).map(|c| c.meta.left.clone()).unwrap_or_default();
+        if let Some(target) = self.conversations.get_mut(into) {
+            merge_members(&mut target.meta.members, &old.meta.members, &left);
+            target.meta.kind = ConversationKind::Direct;
+            target.meta.name.clear();
+        }
+        for stored in old.events {
+            if matches!(stored.event.kind, ChatKind::GroupUpdate { .. } | ChatKind::AddMembers { .. } | ChatKind::Leave) {
+                continue;
+            }
+            let post_id = match &stored.event.kind {
+                ChatKind::Post { id, .. } => Some(id.as_str()),
+                _ => None,
+            };
+            let already = self.conversations.get(into).is_some_and(|c| {
+                c.events.iter().any(|e| e.author == stored.author && e.event.seq == stored.event.seq)
+                    || post_id.is_some_and(|id| c.messages.iter().any(|m| m.id == id))
+            });
+            if already {
+                continue;
+            }
+            if stored.author == me {
+                if let Some(target) = self.conversations.get_mut(into) {
+                    target.meta.my_seq = target.meta.my_seq.max(stored.event.seq);
+                }
+            } else if let Some(target) = self.conversations.get_mut(into) {
+                let applied = target.meta.applied.entry(stored.author.clone()).or_insert(0);
+                *applied = (*applied).max(stored.event.seq);
+            }
+            self.record(into, &stored.author, stored.event);
+        }
+        let _ = fs::remove_file(self.dir.join(EVENTS_DIR).join(format!("{from}.jsonl")));
+        self.save();
+        self.bump();
     }
 
     fn create(&mut self, meta: Meta) {
@@ -531,8 +589,8 @@ fn apply_to_messages(messages: &mut Vec<Msg>, stored: &Stored) {
         if messages.iter().any(|m| m.id == message.id) {
             return;
         }
-        let key = (message.lamport, message.author.clone(), message.id.clone());
-        let position = messages.partition_point(|m| (m.lamport, m.author.clone(), m.id.clone()) < key);
+        let key = (message.sent_ms, message.lamport, message.author.clone(), message.id.clone());
+        let position = messages.partition_point(|m| (m.sent_ms, m.lamport, m.author.clone(), m.id.clone()) < key);
         messages.insert(position, message);
     };
 
@@ -716,7 +774,157 @@ fn validate(kind: &ChatKind) -> Result<()> {
 // ------------------------------------------------------------------ réception (appelée par le moteur)
 
 impl Inner {
-    fn me_as_member(&self) -> MemberInfo {
+    pub(crate) fn is_own_device(&self, id: &str) -> bool {
+        let me = self.identity.read().unwrap_or_else(|p| p.into_inner()).id.clone();
+        if id == me {
+            return true;
+        }
+        lock(&self.social).my_devices.iter().any(|d| d.id == id)
+            || lock(&self.account_devices).iter().any(|d| d.id == id)
+    }
+
+    fn friend_of_device(&self, device_id: &str) -> Option<String> {
+        let social = lock(&self.social);
+        social.friends.iter().find(|f| f.devices.iter().any(|d| d.id == device_id)).map(|f| f.id.clone())
+    }
+
+    fn conversation_friend_id(&self, state_members: &[MemberInfo]) -> Option<String> {
+        let mut friend = None;
+        for member in state_members {
+            if self.is_own_device(&member.id) {
+                continue;
+            }
+            let owner = self.friend_of_device(&member.id)?;
+            match &friend {
+                Some(existing) if existing != &owner => return None,
+                None => friend = Some(owner),
+                _ => {}
+            }
+        }
+        friend
+    }
+
+    /// Identifiant canonique d'un MP : les anciens fils appareil ou groupes à un seul ami
+    /// sont ramenés au fil `u-` commun à tous les appareils.
+    pub(crate) fn canonical_chat_id(&self, conversation_id: &str, sender_id: &str, group: Option<&GroupInfo>) -> String {
+        if conversation_id.starts_with("u-") {
+            return conversation_id.to_string();
+        }
+        let my_discord = lock(&self.account).as_ref().and_then(|a| a.discord_id.clone());
+        let Some(my_discord) = my_discord else { return conversation_id.to_string() };
+        let friend = {
+            let chat = lock(&self.chat);
+            chat.conversations.get(conversation_id).and_then(|c| self.conversation_friend_id(&c.meta.members))
+        }
+        .or_else(|| {
+            group.and_then(|info| self.conversation_friend_id(&info.members))
+        })
+        .or_else(|| conversation_id.starts_with("d-").then(|| self.friend_of_device(sender_id)).flatten());
+        match friend {
+            Some(friend) => user_direct_id(&my_discord, &friend),
+            None => conversation_id.to_string(),
+        }
+    }
+
+    /// Fusionne les anciens fils d'un même ami dans le MP `u-`.
+    pub(crate) fn canonicalize_friend_chats(&self) {
+        let Some(my_discord) = lock(&self.account).as_ref().and_then(|a| a.discord_id.clone()) else { return };
+        let friends: Vec<(String, Vec<String>)> = lock(&self.social)
+            .friends
+            .iter()
+            .map(|f| (f.id.clone(), f.devices.iter().map(|d| d.id.clone()).collect()))
+            .collect();
+        let own: Vec<String> = {
+            let mut ids = vec![self.identity.read().unwrap_or_else(|p| p.into_inner()).id.clone()];
+            ids.extend(lock(&self.social).my_devices.iter().map(|d| d.id.clone()));
+            ids
+        };
+        let mut chat = lock(&self.chat);
+        for (friend, devices) in friends {
+            let target = user_direct_id(&my_discord, &friend);
+            let legacy: Vec<String> = chat
+                .conversations
+                .iter()
+                .filter(|(cid, state)| {
+                    if cid.as_str() == target || state.meta.closed {
+                        return false;
+                    }
+                    let remote: Vec<&str> = state
+                        .meta
+                        .members
+                        .iter()
+                        .map(|m| m.id.as_str())
+                        .filter(|id| !own.iter().any(|own_id| own_id == id))
+                        .collect();
+                    !remote.is_empty() && remote.iter().all(|id| devices.iter().any(|d| d == id))
+                })
+                .map(|(cid, _)| cid.clone())
+                .collect();
+            if legacy.is_empty() {
+                continue;
+            }
+            if !chat.conversations.contains_key(&target) {
+                let me = chat.me.clone();
+                chat.create(Meta {
+                    id: target.clone(),
+                    kind: ConversationKind::Direct,
+                    name: String::new(),
+                    creator: me,
+                    members: Vec::new(),
+                    closed: false,
+                    my_seq: 0,
+                    lamport: 0,
+                    applied: BTreeMap::new(),
+                    acked: BTreeMap::new(),
+                    my_read: 0,
+                    read_by: BTreeMap::new(),
+                    read_sent: BTreeMap::new(),
+                    local_files: BTreeMap::new(),
+                    created_ms: now_ms(),
+                    left: BTreeSet::new(),
+                });
+            }
+            for old in legacy {
+                chat.absorb_into(&old, &target);
+            }
+        }
+    }
+
+    /// Crée ou met à jour un MP identifié par les deux comptes Discord.
+    pub(crate) fn ensure_user_direct(&self, id: &str, members: Vec<MemberInfo>) -> Result<()> {
+        self.canonicalize_friend_chats();
+        let mut chat = lock(&self.chat);
+        if let Some(state) = chat.conversations.get_mut(id) {
+            let left = state.meta.left.clone();
+            if !merge_members(&mut state.meta.members, &members, &left).is_empty() {
+                chat.save();
+                chat.bump();
+            }
+            return Ok(());
+        }
+        let me = chat.me.clone();
+        chat.create(Meta {
+            id: id.to_string(),
+            kind: ConversationKind::Direct,
+            name: String::new(),
+            creator: me,
+            members,
+            closed: false,
+            my_seq: 0,
+            lamport: 0,
+            applied: BTreeMap::new(),
+            acked: BTreeMap::new(),
+            my_read: 0,
+            read_by: BTreeMap::new(),
+            read_sent: BTreeMap::new(),
+            local_files: BTreeMap::new(),
+            created_ms: now_ms(),
+            left: BTreeSet::new(),
+        });
+        Ok(())
+    }
+
+    pub(crate) fn me_as_member(&self) -> MemberInfo {
         let identity = self.identity.read().unwrap_or_else(|p| p.into_inner());
         MemberInfo {
             id: identity.id.clone(),
@@ -737,12 +945,23 @@ impl Inner {
         if !valid_name(conversation_id) {
             bail!("conversation invalide");
         }
+        let canonical = self.canonical_chat_id(conversation_id, &sender.id, group.as_ref());
+        let conversation_id = canonical.as_str();
+        if conversation_id.starts_with("u-") {
+            self.canonicalize_friend_chats();
+        }
         let me = self.me_as_member();
         let mut chat = lock(&self.chat);
 
         if !chat.conversations.contains_key(conversation_id) {
             // Première fois : conversation à deux, ou groupe présenté par son créateur.
             let first = events.iter().find(|event| event.seq == 1);
+            let presented = group.as_ref().filter(|info| {
+                sender.trusted
+                    && validate_members(&info.members).is_ok()
+                    && info.members.iter().any(|m| m.id == me.id && m.public_key == me.public_key)
+                    && info.members.iter().any(|m| m.id == sender.id && m.public_key == sender.public_key)
+            });
             let meta = if conversation_id == direct_id(&me.id, &sender.id) && sender.trusted {
                 Meta {
                     id: conversation_id.to_string(),
@@ -770,16 +989,44 @@ impl Inner {
                     created_ms: now_ms(),
                     left: BTreeSet::new(),
                 }
-            } else if let Some(info) = group.as_ref().filter(|info| {
+            } else if conversation_id.starts_with("u-") && sender.trusted {
+                let members = presented
+                    .map(|info| info.members.clone())
+                    .unwrap_or_else(|| {
+                        vec![
+                            me.clone(),
+                            MemberInfo {
+                                id: sender.id.clone(),
+                                name: sender.name.clone(),
+                                platform: sender.platform.clone(),
+                                public_key: sender.public_key.clone(),
+                            },
+                        ]
+                    });
+                Meta {
+                    id: conversation_id.to_string(),
+                    kind: ConversationKind::Direct,
+                    name: String::new(),
+                    creator: sender.id.clone(),
+                    members,
+                    closed: false,
+                    my_seq: 0,
+                    lamport: 0,
+                    applied: BTreeMap::new(),
+                    acked: BTreeMap::new(),
+                    my_read: 0,
+                    read_by: BTreeMap::new(),
+                    read_sent: BTreeMap::new(),
+                    local_files: BTreeMap::new(),
+                    created_ms: now_ms(),
+                    left: BTreeSet::new(),
+                }
+            } else if let Some(info) = presented.filter(|info| {
                 // Groupe présenté par un appareil associé qui en est membre (ajout par n'importe quel
                 // membre, ou ajout après la création) : la liste vient de lui.
-                sender.trusted
-                    && conversation_id.starts_with("g-")
+                conversation_id.starts_with("g-")
                     && info.name.chars().count() <= 80
                     && valid_name(&info.creator)
-                    && validate_members(&info.members).is_ok()
-                    && info.members.iter().any(|m| m.id == me.id && m.public_key == me.public_key)
-                    && info.members.iter().any(|m| m.id == sender.id && m.public_key == sender.public_key)
             }) {
                 Meta {
                     id: conversation_id.to_string(),
@@ -871,7 +1118,7 @@ impl Inner {
         if let Some(info) = group.filter(|info| validate_members(&info.members).is_ok()) {
             if let Some(conversation) = chat.conversations.get_mut(conversation_id) {
                 let meta = &mut conversation.meta;
-                if meta.kind == ConversationKind::Group && !meta.closed {
+                if !meta.closed && (meta.kind == ConversationKind::Group || meta.id.starts_with("u-")) {
                     let left = meta.left.clone();
                     if !merge_members(&mut meta.members, &info.members, &left).is_empty() {
                         chat.save();
@@ -946,6 +1193,8 @@ impl Inner {
     }
 
     pub(crate) fn receive_chat_typing(&self, sender: &SenderInfo, conversation_id: &str) -> Result<()> {
+        let canonical = self.canonical_chat_id(conversation_id, &sender.id, None);
+        let conversation_id = canonical.as_str();
         let mut chat = lock(&self.chat);
         if chat.is_member(conversation_id, sender) {
             chat.typing.insert((conversation_id.to_string(), sender.id.clone()), Instant::now());
@@ -956,6 +1205,8 @@ impl Inner {
 
     /// Accusé de réception reçu par le relais : nos événements sont appliqués jusqu'à `applied`.
     pub(crate) fn receive_chat_ack(&self, sender: &SenderInfo, conversation_id: &str, applied: u64) {
+        let canonical = self.canonical_chat_id(conversation_id, &sender.id, None);
+        let conversation_id = canonical.as_str();
         let mut chat = lock(&self.chat);
         if !chat.is_member(conversation_id, sender) {
             return;
@@ -993,7 +1244,7 @@ impl Inner {
                 Some((upto, at)) if at.elapsed() < crate::relay::RESEND_AFTER => (*upto).max(archived_to),
                 _ => archived_to,
             };
-            let group = (state.meta.kind == ConversationKind::Group).then(|| GroupInfo {
+            let group = (state.meta.kind == ConversationKind::Group || state.meta.id.starts_with("u-")).then(|| GroupInfo {
                 name: state.meta.name.clone(),
                 creator: state.meta.creator.clone(),
                 members: state.meta.members.clone(),
@@ -1059,6 +1310,8 @@ impl Inner {
     }
 
     pub(crate) fn receive_chat_read(&self, sender: &SenderInfo, conversation_id: &str, lamport: u64) -> Result<()> {
+        let canonical = self.canonical_chat_id(conversation_id, &sender.id, None);
+        let conversation_id = canonical.as_str();
         let mut chat = lock(&self.chat);
         if !chat.is_member(conversation_id, sender) {
             return Ok(());
@@ -1157,7 +1410,7 @@ impl Inner {
             let (batch, group): (Vec<ChatEvent>, Option<GroupInfo>) = {
                 let chat = lock(&self.chat);
                 let Some(state) = chat.conversations.get(conversation) else { return Ok(()) };
-                let group = (state.meta.kind == ConversationKind::Group).then(|| GroupInfo {
+                let group = (state.meta.kind == ConversationKind::Group || state.meta.id.starts_with("u-")).then(|| GroupInfo {
                     name: state.meta.name.clone(),
                     creator: state.meta.creator.clone(),
                     members: state.meta.members.clone(),
@@ -1603,8 +1856,9 @@ impl Engine {
     pub fn mark_read(&self, conversation: &str) {
         let mut chat = lock(&self.inner.chat);
         if let Some(state) = chat.conversations.get_mut(conversation) {
-            if state.meta.lamport > state.meta.my_read {
-                state.meta.my_read = state.meta.lamport;
+            let newest = state.messages.iter().map(|m| m.lamport).max().unwrap_or(state.meta.lamport).max(state.meta.lamport);
+            if newest > state.meta.my_read {
+                state.meta.my_read = newest;
                 chat.save();
                 chat.bump();
             }
@@ -1626,7 +1880,18 @@ impl Engine {
                 .map(|state| state.meta.members.iter().filter(|m| m.id != me).map(|m| m.id.clone()).collect::<Vec<_>>())
                 .unwrap_or_default()
         };
+        let mut relay_items = Vec::new();
         for member in members {
+            if let Some(info) = lock(&self.inner.chat).member(conversation, &member) {
+                if self.inner.relay_url().is_some() && !info.public_key.is_empty() {
+                    relay_items.push(crate::relay::Outgoing {
+                        to: member.clone(),
+                        to_key: info.public_key,
+                        message: Message::ChatTyping { conversation: conversation.to_string() },
+                        body: Vec::new(),
+                    });
+                }
+            }
             let Some(target) = self.inner.chat_target(conversation, &member) else { continue };
             // « En train d'écrire » : pas en Bluetooth (une connexion lente, qui retarderait les messages).
             if matches!(target.route, crate::engine::Route::Bluetooth(_)) {
@@ -1642,9 +1907,16 @@ impl Engine {
                 }
             });
         }
+        if !relay_items.is_empty() {
+            let inner = self.inner.clone();
+            thread::spawn(move || {
+                let _ = inner.relay_send(relay_items);
+            });
+        }
     }
 
     pub fn conversations(&self) -> Vec<ConversationView> {
+        self.inner.canonicalize_friend_chats();
         // Présence de chacun (les invisibles et les absents : hors ligne).
         let presences: HashMap<String, crate::presence::Presence> = lock(&self.inner.peers)
             .iter()
@@ -1665,7 +1937,13 @@ impl Engine {
                     display.get(id).cloned().unwrap_or_else(|| meta.members.iter().find(|m| m.id == id).map(|m| m.name.clone()).unwrap_or_default())
                 };
                 let title = match meta.kind {
-                    ConversationKind::Direct => meta.members.iter().find(|m| m.id != me).map(|m| name_of(&m.id)).unwrap_or_default(),
+                    ConversationKind::Direct => meta
+                        .members
+                        .iter()
+                        .find(|m| m.id != me && !self.inner.is_own_device(&m.id))
+                        .map(|m| name_of(&m.id))
+                        .or_else(|| meta.members.iter().find(|m| m.id != me).map(|m| name_of(&m.id)))
+                        .unwrap_or_default(),
                     ConversationKind::Group => meta.name.clone(),
                 };
                 let last = state.messages.iter().rev().find(|m| !m.deleted);
@@ -1676,8 +1954,8 @@ impl Engine {
                         } else {
                             excerpt(&m.text)
                         };
-                        if m.system || meta.kind == ConversationKind::Direct || m.author == me {
-                            if m.author == me && !m.system { format!("Vous : {body}") } else { body }
+                        if m.system || meta.kind == ConversationKind::Direct || self.inner.is_own_device(&m.author) {
+                            if self.inner.is_own_device(&m.author) && !m.system { format!("Vous : {body}") } else { body }
                         } else {
                             format!("{} : {body}", name_of(&m.author))
                         }
@@ -1686,7 +1964,7 @@ impl Engine {
                 let unread = state
                     .messages
                     .iter()
-                    .filter(|m| m.author != me && !m.system && !m.deleted && m.lamport > meta.my_read)
+                    .filter(|m| !self.inner.is_own_device(&m.author) && !m.system && !m.deleted && m.lamport > meta.my_read)
                     .count();
                 let typing = chat
                     .typing
@@ -1747,7 +2025,7 @@ impl Engine {
         let Some(state) = chat.conversations.get(conversation) else { return Vec::new() };
         let meta = &state.meta;
         let name_of = |id: &str| {
-            if id == me {
+            if self.inner.is_own_device(id) {
                 "Vous".to_string()
             } else if let Some(name) = display.get(id) {
                 name.clone()
@@ -1760,7 +2038,7 @@ impl Engine {
         state.messages[start..]
             .iter()
             .map(|m| {
-                let status = if m.author != me || m.system {
+                let status = if !self.inner.is_own_device(&m.author) || m.system {
                     MessageStatus::None
                 } else {
                     let readers: Vec<String> = others
@@ -1791,7 +2069,7 @@ impl Engine {
                     .attachments
                     .iter()
                     .map(|a| {
-                        let path = if m.author == me {
+                        let path = if self.inner.is_own_device(&m.author) {
                             meta.local_files.get(&a.id).map(PathBuf::from).filter(|p| p.exists())
                         } else {
                             Some(chat.media_path(conversation, &a.id, &a.file_name)).filter(|p| p.exists())
@@ -1820,7 +2098,7 @@ impl Engine {
                     id: m.id.clone(),
                     author_id: m.author.clone(),
                     author_name: name_of(&m.author),
-                    mine: m.author == me,
+                    mine: self.inner.is_own_device(&m.author),
                     system: m.system,
                     text: if m.system && m.text == PIN_NOTE {
                         let pinned = m.reply_to.as_deref().and_then(|target| state.messages.iter().find(|o| o.id == target));
@@ -1986,6 +2264,9 @@ mod tests {
         assert_eq!(direct_id("alice", "bob"), direct_id("bob", "alice"));
         assert_ne!(direct_id("alice", "bob"), direct_id("alice", "carol"));
         assert!(valid_name(&direct_id("a", "b")));
+        assert_eq!(user_direct_id("1001", "1002"), user_direct_id("1002", "1001"));
+        assert_ne!(user_direct_id("1001", "1002"), direct_id("1001", "1002"));
+        assert!(valid_name(&user_direct_id("1001", "1002")));
     }
 
     #[test]

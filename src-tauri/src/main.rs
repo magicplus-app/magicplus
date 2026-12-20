@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod commands;
 #[cfg(target_os = "windows")]
@@ -90,7 +90,11 @@ fn main() {
             commands::toggle_reaction,
             commands::pin_message,
             commands::mark_read,
+            commands::notify_typing,
+            commands::get_user_profile,
             commands::attach_and_send,
+            commands::send_gif,
+            commands::search_gifs,
             commands::pick_and_send_files,
             commands::send_paths,
             commands::send_file_to_conversation,
@@ -112,6 +116,11 @@ fn main() {
             commands::pick_and_upload_profile_media,
             commands::upload_profile_media_bytes,
             commands::delete_profile_media,
+            commands::check_update,
+            commands::download_update,
+            commands::install_update,
+            commands::open_external_url,
+            commands::save_media_from_url,
         ])
         .build(tauri::generate_context!())
         .expect("construction de MagicPlus Desktop");

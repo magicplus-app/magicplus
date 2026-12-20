@@ -9,6 +9,7 @@ import {
   ProgressBar,
   SearchField,
   Select,
+  Spinner,
   Tabs,
   ToggleButton,
   ToggleButtonGroup,
@@ -181,7 +182,7 @@ export function TransfersView({
   onRevealPath: (path: string) => void;
   onCopyText: (text: string) => void;
   onRemoveReceived: (id: string) => void;
-  onNotify: (msg: string) => void;
+  onNotify: (msg: string, variant?: "default" | "success" | "danger") => void;
 }) {
   const [tab, setTab] = useState<TransferTab>("all");
   const [query, setQuery] = useState("");
@@ -272,7 +273,7 @@ export function TransfersView({
             const b64 = await blobToBase64(blob);
             await onSendClipboardFile(name, b64, targetPeerIdsRef.current);
           } catch (err) {
-            onNotify(err instanceof Error ? err.message : "Collage impossible");
+            onNotify(err instanceof Error ? err.message : "Collage impossible", "danger");
           }
         }
       })();
@@ -443,7 +444,7 @@ export function TransfersView({
           const b64 = await blobToBase64(f);
           await onSendClipboardFile(f.name, b64, targetPeerIds);
         } catch (err) {
-          onNotify(err instanceof Error ? err.message : "Envoi impossible");
+          onNotify(err instanceof Error ? err.message : "Envoi impossible", "danger");
         }
       }
     })();
@@ -1280,7 +1281,7 @@ export function TransfersView({
                         <Button
                           size="sm"
                           className="w-full justify-start"
-                          isDisabled={reshareBusy}
+                          isPending={reshareBusy}
                           onPress={async () => {
                             setReshareBusy(true);
                             try {
@@ -1291,8 +1292,27 @@ export function TransfersView({
                             }
                           }}
                         >
-                          <Send className="h-3.5 w-3.5" />
-                          Envoyer à tous les appareils associés
+                          {({ isPending }) => (
+                            <>
+                              <span
+                                className={
+                                  isPending
+                                    ? "invisible flex items-center gap-2"
+                                    : "flex items-center gap-2"
+                                }
+                              >
+                                <Send className="h-3.5 w-3.5" />
+                                Envoyer à tous les appareils associés
+                              </span>
+                              {isPending && (
+                                <Spinner
+                                  size="sm"
+                                  color="current"
+                                  className="pointer-events-none absolute left-1/2 -translate-x-1/2 text-white"
+                                />
+                              )}
+                            </>
+                          )}
                         </Button>
                         {trustedPeers.map((peer) => (
                           <button

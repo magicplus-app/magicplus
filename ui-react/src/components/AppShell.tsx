@@ -39,6 +39,11 @@ const PRESENCE_OPTIONS: Array<{
   { value: "online", label: "En ligne" },
   { value: "idle", label: "Inactif" },
   {
+    value: "busy",
+    label: "Occupé",
+    hint: "Indique que vous êtes occupé.",
+  },
+  {
     value: "dnd",
     label: "Ne pas déranger",
     hint: "Vous ne recevrez aucune notification.",
@@ -339,6 +344,10 @@ export function AppShell({
                   initials={initials}
                   presence={presence}
                   bordered={false}
+                  onMediaOpen={() => {
+                    setStatusOpen(false);
+                    setProfileOpen(false);
+                  }}
                 >
                   {/* Bouton modifier le profil */}
                   <Button
@@ -377,7 +386,7 @@ export function AppShell({
                       </button>
 
                       {statusOpen && (
-                        <div className="absolute bottom-0 left-full z-50 pl-2">
+                        <div className="absolute bottom-0 left-[calc(100%+16px)] z-[60] pl-2">
                           <div className="w-[232px] rounded-[10px] border border-[var(--border-tertiary)] bg-[var(--overlay)] p-1.5 shadow-[var(--overlay-shadow)]">
                             {PRESENCE_OPTIONS.map((opt) => {
                               const selected = presence === opt.value;

@@ -28,7 +28,7 @@
         "enable": true,
         "scope": ["**"]
       },
-      "csp": "default-src 'self'; img-src 'self' data: blob: https: asset: http://asset.localhost; media-src 'self' data: blob: asset: http://asset.localhost; frame-src 'self' data: blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost https://magicplus-service.iptron.xyz http://127.0.0.1:* ws://127.0.0.1:*"
+      "csp": "default-src 'self'; img-src 'self' data: blob: https: asset: http://asset.localhost; media-src 'self' data: blob: asset: http://asset.localhost; frame-src 'self' data: blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline' https://magicplus-assets.iptron.xyz; font-src 'self' data: https://magicplus-assets.iptron.xyz; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost https://magicplus-service.iptron.xyz http://127.0.0.1:* ws://127.0.0.1:*"
     }
   },
   "bundle": {

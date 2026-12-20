@@ -196,3 +196,78 @@ async fn social_friends_and_lan_endpoints_are_scoped_to_friends() {
 
     let _ = std::fs::remove_dir_all(&temp);
 }
+
+#[tokio::test]
+async fn friends_long_poll_wakes_immediately_on_request_and_accept() {
+    let temp = std::env::temp_dir().join(format!("mp-social-lp-{}", rand::random::<u64>()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    let relay = Relay::open(&temp).unwrap();
+    let server_key = relay.public_key();
+    let app = router(Arc::clone(&relay));
+
+    let alice_tok = login_device(&app, &server_key, "alice-lp").await;
+    let bob_tok = login_device(&app, &server_key, "bob-lp").await;
+    link_discord_user(&temp, "2001", "alice", "Alice", "alice-lp");
+    link_discord_user(&temp, "2002", "bob", "Bob", "bob-lp");
+
+    let (st, bob_init) = send(&app, Method::GET, "/v1/friends", Some(&bob_tok), &[], None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(bob_init["changed"], true);
+    let bob_rev = bob_init["rev"].as_u64().unwrap();
+
+    // Long-poll de Bob en attente d'une demande d'ami (timeout 5 s).
+    let app_bob = app.clone();
+    let bob_tok_clone = bob_tok.clone();
+    let start_req = std::time::Instant::now();
+    let bob_wait = tokio::spawn(async move {
+        let uri = format!("/v1/friends?since={bob_rev}&wait=5");
+        send(&app_bob, Method::GET, &uri, Some(&bob_tok_clone), &[], None).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+
+    let (st, _) = send(&app, Method::POST, "/v1/friends/request", Some(&alice_tok), &[], Some(json!({ "target": "bob" }))).await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, bob_event) = bob_wait.await.unwrap();
+    let req_elapsed = start_req.elapsed();
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(bob_event["changed"], true);
+    assert_eq!(bob_event["incoming"].as_array().unwrap().len(), 1);
+    let bob_rev2 = bob_event["rev"].as_u64().unwrap();
+    assert_ne!(bob_rev2, bob_rev);
+    assert!(req_elapsed < std::time::Duration::from_millis(1500), "réveil trop lent : {req_elapsed:?}");
+
+    // Long-poll d'Alice en attente de l'acceptation de Bob.
+    let (st, alice_init) = send(&app, Method::GET, "/v1/friends", Some(&alice_tok), &[], None).await;
+    assert_eq!(st, StatusCode::OK);
+    let alice_rev = alice_init["rev"].as_u64().unwrap();
+    let app_alice = app.clone();
+    let alice_tok_clone = alice_tok.clone();
+    let start_acc = std::time::Instant::now();
+    let alice_wait = tokio::spawn(async move {
+        let uri = format!("/v1/friends?since={alice_rev}&wait=5");
+        send(&app_alice, Method::GET, &uri, Some(&alice_tok_clone), &[], None).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+
+    let (st, _) = send(&app, Method::POST, "/v1/friends/answer", Some(&bob_tok), &[], Some(json!({ "userId": "2001", "accept": true }))).await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, alice_event) = alice_wait.await.unwrap();
+    let acc_elapsed = start_acc.elapsed();
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(alice_event["changed"], true);
+    assert_eq!(alice_event["friends"].as_array().unwrap().len(), 1);
+    assert!(acc_elapsed < std::time::Duration::from_millis(1500), "réveil acceptation trop lent : {acc_elapsed:?}");
+
+    // Sans changement, wait=1 retourne changed=false avec la même révision.
+    let alice_rev2 = alice_event["rev"].as_u64().unwrap();
+    let uri = format!("/v1/friends?since={alice_rev2}&wait=1");
+    let (st, noop) = send(&app, Method::GET, &uri, Some(&alice_tok), &[], None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(noop["changed"], false);
+    assert_eq!(noop["rev"].as_u64().unwrap(), alice_rev2);
+
+    let _ = std::fs::remove_dir_all(&temp);
+}

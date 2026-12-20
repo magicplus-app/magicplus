@@ -1,7 +1,7 @@
 use chrono::{DateTime, Local};
 use magicplus_core::{
     util::format_size, AttachmentKind, ConversationKind, Engine, FirewallState, GroupNotifications,
-    MessageStatus, Presence, SocialUserView, TransferState,
+    MemberView, MessageStatus, Presence, SocialUserView, TransferState, UpdateState,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -20,6 +20,8 @@ pub struct RelayDto {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountDto {
+    user_id: Option<String>,
+    discord_id: Option<String>,
     username: String,
     display_name: String,
     avatar_url: Option<String>,
@@ -58,6 +60,7 @@ pub struct FriendDeviceDto {
 #[serde(rename_all = "camelCase")]
 pub struct SocialUserDto {
     id: String,
+    user_id: String,
     username: String,
     display_name: String,
     avatar_url: String,
@@ -124,7 +127,9 @@ pub struct ClipboardDto {
 #[serde(rename_all = "camelCase")]
 pub struct MemberDto {
     id: String,
+    user_id: Option<String>,
     name: String,
+    avatar_url: Option<String>,
     me: bool,
     online: bool,
     presence: &'static str,
@@ -137,6 +142,7 @@ pub struct ConversationDto {
     kind: &'static str,
     title: String,
     initials: String,
+    avatar_url: Option<String>,
     preview: String,
     timestamp: String,
     unread: usize,
@@ -145,6 +151,7 @@ pub struct ConversationDto {
     closed: bool,
     member_count: usize,
     members: Vec<MemberDto>,
+    typing: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -178,8 +185,10 @@ pub struct ReactionDto {
 pub struct MessageDto {
     id: String,
     author_id: String,
+    author_user_id: Option<String>,
     author_name: String,
     author_initials: String,
+    author_avatar_url: Option<String>,
     me: bool,
     text: String,
     time: String,
@@ -212,6 +221,18 @@ pub struct SettingsDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UpdateDto {
+    current: String,
+    latest: String,
+    state: &'static str,
+    progress: f32,
+    error: String,
+    page_url: String,
+    can_install: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SnapshotDto {
     runtime: &'static str,
     version: String,
@@ -237,6 +258,40 @@ pub struct SnapshotDto {
     settings: SettingsDto,
     social: SocialDto,
     conversations: Vec<ConversationDto>,
+    update: UpdateDto,
+}
+
+fn absolutize_avatar(relay_url: &Option<String>, raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("/v1/") {
+        let base = relay_url.as_deref()?.trim_end_matches('/');
+        return Some(format!("{base}{trimmed}"));
+    }
+    Some(trimmed.to_string())
+}
+
+fn friend_for_device<'a>(friends: &'a [SocialUserView], device_id: &str) -> Option<&'a SocialUserView> {
+    friends.iter().find(|friend| friend.id == device_id || friend.devices.iter().any(|device| device.id == device_id))
+}
+
+fn peer_friend_for_conversation<'a>(
+    engine: &Engine,
+    friends: &'a [SocialUserView],
+    members: &[MemberView],
+    title: &str,
+) -> Option<&'a SocialUserView> {
+    for member in members {
+        if engine.is_own_device(&member.id) {
+            continue;
+        }
+        if let Some(friend) = friend_for_device(friends, &member.id) {
+            return Some(friend);
+        }
+    }
+    friends.iter().find(|friend| friend.label() == title || friend.display_name == title || friend.username == title)
 }
 
 fn initials_of(name: &str) -> String {
@@ -315,6 +370,7 @@ fn presence_str(p: Presence) -> &'static str {
     match p {
         Presence::Online => "online",
         Presence::Idle => "idle",
+        Presence::Busy => "busy",
         Presence::Dnd => "dnd",
         Presence::Invisible | Presence::Offline => "invisible",
     }
@@ -323,6 +379,7 @@ fn presence_str(p: Presence) -> &'static str {
 fn parse_presence(raw: &str) -> Presence {
     match raw {
         "idle" => Presence::Idle,
+        "busy" => Presence::Busy,
         "dnd" => Presence::Dnd,
         "invisible" => Presence::Invisible,
         _ => Presence::Online,
@@ -333,13 +390,15 @@ fn map_social_user(
     u: &SocialUserView,
     relation: &str,
     lan_ids: &std::collections::HashSet<String>,
+    relay_url: &Option<String>,
 ) -> SocialUserDto {
     let direct_lan = u.devices.iter().any(|d| lan_ids.contains(&d.id));
     SocialUserDto {
         id: u.id.clone(),
+        user_id: u.id.clone(),
         username: u.username.clone(),
         display_name: u.label().to_string(),
-        avatar_url: u.avatar_url.clone(),
+        avatar_url: absolutize_avatar(relay_url, &u.avatar_url).unwrap_or_default(),
         initials: u.initials(),
         online: u.online || direct_lan,
         direct_lan,
@@ -395,20 +454,67 @@ pub fn get_snapshot(engine: State<'_, Engine>) -> SnapshotDto {
     }
     .to_string();
 
+    let my_avatar = engine
+        .account()
+        .and_then(|a| a.avatar_url)
+        .and_then(|url| absolutize_avatar(&relay_url, &url));
     let account = engine.account().map(|a| AccountDto {
+        user_id: a.discord_id.clone(),
+        discord_id: a.discord_id,
         username: a.username,
         display_name: a.display_name,
-        avatar_url: a.avatar_url,
+        avatar_url: my_avatar.clone(),
         is_discord: a.is_discord,
         devices: a.devices,
     });
 
+    let my_discord = engine.account().and_then(|a| a.discord_id);
     let conversations = engine
         .conversations()
         .into_iter()
         .map(|c| {
-            let direct_lan = c.members.iter().any(|m| !m.me && lan_ids.contains(&m.id));
-            let online = c.members.iter().any(|m| !m.me && (m.online || lan_ids.contains(&m.id)));
+            let direct_lan = c.members.iter().any(|m| !engine.is_own_device(&m.id) && lan_ids.contains(&m.id));
+            let online = c.members.iter().any(|m| !engine.is_own_device(&m.id) && (m.online || lan_ids.contains(&m.id)));
+            let peer = matches!(c.kind, ConversationKind::Direct)
+                .then(|| peer_friend_for_conversation(&engine, &social_raw.friends, &c.members, &c.title))
+                .flatten();
+            let mut people: Vec<MemberDto> = Vec::new();
+            for m in &c.members {
+                let own = engine.is_own_device(&m.id);
+                let (user_id, avatar_url, display) = if own {
+                    (my_discord.clone(), my_avatar.clone(), m.name.clone())
+                } else if let Some(friend) = friend_for_device(&social_raw.friends, &m.id).or(peer) {
+                    (
+                        Some(friend.id.clone()),
+                        absolutize_avatar(&relay_url, &friend.avatar_url),
+                        friend.label().to_string(),
+                    )
+                } else {
+                    (None, None, m.name.clone())
+                };
+                if let Some(existing) = people.iter_mut().find(|p| p.user_id.is_some() && p.user_id == user_id) {
+                    existing.online = existing.online || m.online;
+                    existing.me = existing.me || own;
+                    if existing.avatar_url.is_none() {
+                        existing.avatar_url = avatar_url;
+                    }
+                    continue;
+                }
+                people.push(MemberDto {
+                    id: m.id.clone(),
+                    user_id,
+                    name: display,
+                    avatar_url,
+                    me: own,
+                    online: m.online,
+                    presence: presence_str(m.presence),
+                });
+            }
+            let avatar_url = if matches!(c.kind, ConversationKind::Direct) {
+                peer.and_then(|friend| absolutize_avatar(&relay_url, &friend.avatar_url))
+            } else {
+                None
+            };
             ConversationDto {
                 id: c.id,
                 kind: match c.kind {
@@ -417,24 +523,16 @@ pub fn get_snapshot(engine: State<'_, Engine>) -> SnapshotDto {
                 },
                 initials: initials_of(&c.title),
                 title: c.title,
+                avatar_url,
                 preview: c.last_preview,
                 timestamp: format_time(c.last_ms),
                 unread: c.unread,
                 online,
                 direct_lan,
                 closed: c.closed,
-                member_count: c.members.len(),
-                members: c
-                    .members
-                    .into_iter()
-                    .map(|m| MemberDto {
-                        id: m.id,
-                        name: m.name,
-                        me: m.me,
-                        online: m.online,
-                        presence: presence_str(m.presence),
-                    })
-                    .collect(),
+                member_count: people.len(),
+                members: people,
+                typing: c.typing,
             }
         })
         .collect();
@@ -447,7 +545,7 @@ pub fn get_snapshot(engine: State<'_, Engine>) -> SnapshotDto {
         device_platform: snap.identity.platform,
         device_fingerprint: snap.identity.fingerprint,
         relay: RelayDto {
-            url: relay_url,
+            url: relay_url.clone(),
             connected: relay_connected,
             error: relay_error,
         },
@@ -562,20 +660,40 @@ pub fn get_snapshot(engine: State<'_, Engine>) -> SnapshotDto {
             pronouns: profile.pronouns,
         },
         social: SocialDto {
-            friends: social_raw.friends.iter().map(|u| map_social_user(u, "friend", &lan_ids)).collect(),
-            incoming: social_raw.incoming.iter().map(|u| map_social_user(u, "received", &lan_ids)).collect(),
-            outgoing: social_raw.outgoing.iter().map(|u| map_social_user(u, "sent", &lan_ids)).collect(),
+            friends: social_raw.friends.iter().map(|u| map_social_user(u, "friend", &lan_ids, &relay_url)).collect(),
+            incoming: social_raw.incoming.iter().map(|u| map_social_user(u, "received", &lan_ids, &relay_url)).collect(),
+            outgoing: social_raw.outgoing.iter().map(|u| map_social_user(u, "sent", &lan_ids, &relay_url)).collect(),
             search: social_raw
                 .search
                 .iter()
                 .map(|u| {
                     let rel = if u.relation.is_empty() { "none" } else { u.relation.as_str() };
-                    map_social_user(u, rel, &lan_ids)
+                    map_social_user(u, rel, &lan_ids, &relay_url)
                 })
                 .collect(),
             error: social_raw.error,
         },
         conversations,
+        update: {
+            let (state, progress, error) = match &snap.update.state {
+                UpdateState::Idle => ("idle", 0.0, String::new()),
+                UpdateState::Checking => ("checking", 0.0, String::new()),
+                UpdateState::UpToDate => ("up-to-date", 0.0, String::new()),
+                UpdateState::Available => ("available", 0.0, String::new()),
+                UpdateState::Downloading(p) => ("downloading", *p, String::new()),
+                UpdateState::Ready => ("ready", 1.0, String::new()),
+                UpdateState::Failed(msg) => ("failed", 0.0, msg.clone()),
+            };
+            UpdateDto {
+                current: snap.update.current,
+                latest: snap.update.latest,
+                state,
+                progress,
+                error,
+                page_url: snap.update.page_url,
+                can_install: snap.update.can_install,
+            }
+        },
     }
 }
 
@@ -646,7 +764,7 @@ pub async fn search_users(engine: State<'_, Engine>, query: String) -> Result<Ve
             .iter()
             .map(|u| {
                 let rel = if u.relation.is_empty() { "none" } else { u.relation.as_str() };
-                map_social_user(u, rel, &lan_ids)
+                map_social_user(u, rel, &lan_ids, &eng.relay_status().0)
             })
             .collect())
     })
@@ -680,16 +798,44 @@ pub async fn remove_friend(engine: State<'_, Engine>, user_id: String) -> Result
 
 #[tauri::command]
 pub fn get_messages(engine: State<'_, Engine>, conversation_id: String) -> Vec<MessageDto> {
+    let social = engine.social_snapshot();
+    let (relay_url, _, _) = engine.relay_status();
+    let my_avatar = engine
+        .account()
+        .and_then(|a| a.avatar_url)
+        .and_then(|url| absolutize_avatar(&relay_url, &url));
+    let my_discord = engine.account().and_then(|a| a.discord_id);
+    let conversations = engine.conversations();
+    let conversation = conversations.iter().find(|c| c.id == conversation_id);
+    let peer = conversation.and_then(|c| {
+        matches!(c.kind, ConversationKind::Direct)
+            .then(|| peer_friend_for_conversation(&engine, &social.friends, &c.members, &c.title))
+            .flatten()
+    });
     engine
         .messages(&conversation_id, 200)
         .into_iter()
         .filter(|m| !m.deleted)
-        .map(|m| MessageDto {
+        .map(|m| {
+            let mine_device = m.mine || engine.is_own_device(&m.author_id);
+            let friend = if mine_device {
+                None
+            } else {
+                friend_for_device(&social.friends, &m.author_id).or(peer)
+            };
+            let author_name = if mine_device { "Vous".to_string() } else { m.author_name.clone() };
+            MessageDto {
             id: m.id,
-            author_initials: initials_of(&m.author_name),
-            author_id: m.author_id,
-            author_name: m.author_name,
-            me: m.mine,
+            author_id: m.author_id.clone(),
+            author_user_id: if mine_device { my_discord.clone() } else { friend.map(|f| f.id.clone()) },
+            author_name: author_name.clone(),
+            author_initials: initials_of(&author_name),
+            author_avatar_url: if mine_device {
+                my_avatar.clone()
+            } else {
+                friend.and_then(|f| absolutize_avatar(&relay_url, &f.avatar_url))
+            },
+            me: mine_device,
             text: m.text,
             time: format_time(m.sent_ms),
             edited: m.edited,
@@ -724,6 +870,7 @@ pub fn get_messages(engine: State<'_, Engine>, conversation_id: String) -> Vec<M
                 .into_iter()
                 .map(|r| ReactionDto { emoji: r.emoji, count: r.count, mine: r.mine })
                 .collect(),
+            }
         })
         .collect()
 }
@@ -810,6 +957,19 @@ pub fn pin_message(
 }
 
 #[tauri::command]
+pub fn notify_typing(engine: State<'_, Engine>, conversation_id: String) {
+    engine.notify_typing(&conversation_id);
+}
+
+#[tauri::command]
+pub async fn get_user_profile(engine: State<'_, Engine>, user_id: String) -> Result<serde_json::Value, String> {
+    let eng = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || eng.fetch_user_profile(&user_id).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn mark_read(engine: State<'_, Engine>, conversation_id: String) {
     engine.mark_read(&conversation_id);
 }
@@ -819,13 +979,13 @@ pub async fn attach_and_send(
     engine: State<'_, Engine>,
     conversation_id: String,
     text: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let eng = engine.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let Some(files) = rfd::FileDialog::new().pick_files() else {
-            return Ok(());
+            return Ok(false);
         };
-        eng.send_chat(&conversation_id, &text, None, &files).map_err(|e| e.to_string())
+        eng.send_chat(&conversation_id, &text, None, &files).map(|_| true).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1160,4 +1320,231 @@ pub async fn delete_profile_media(
     tauri::async_runtime::spawn_blocking(move || eng.delete_server_profile_media(&kind).map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn check_update(engine: State<'_, Engine>) {
+    engine.check_update_now();
+}
+
+#[tauri::command]
+pub fn download_update(engine: State<'_, Engine>) {
+    engine.download_update();
+}
+
+#[tauri::command]
+pub fn install_update(app: tauri::AppHandle, engine: State<'_, Engine>) -> Result<(), String> {
+    engine.install_update().map_err(|e| e.to_string())?;
+    app.exit(0);
+    Ok(())
+}
+
+fn detect_image_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+fn sanitize_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.').to_string();
+    if trimmed.is_empty() {
+        "media".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn validate_http_url(url: &str) -> Result<&str, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("Lien invalide.".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("Lien invalide (caractères de contrôle interdits).".to_string());
+    }
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        Ok(trimmed)
+    } else {
+        Err("Lien non pris en charge (seuls HTTP/HTTPS sont autorisés).".to_string())
+    }
+}
+
+fn validate_public_media_url(url: &str) -> Result<&str, String> {
+    let trimmed = validate_http_url(url)?;
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(after_bracket) = host_port.strip_prefix('[') {
+        after_bracket.split(']').next().unwrap_or("").to_ascii_lowercase()
+    } else {
+        host_port.split(':').next().unwrap_or("").to_ascii_lowercase()
+    };
+    if host.is_empty() || host == "localhost" || host.ends_with(".local") {
+        return Err("Téléchargement depuis une adresse locale refusé.".to_string());
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        let blocked = match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_multicast()
+                    || v4.is_broadcast()
+                    || (v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        };
+        if blocked {
+            return Err("Téléchargement depuis une adresse privée ou locale refusé.".to_string());
+        }
+    }
+    Ok(trimmed)
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let url = validate_http_url(&url)?.to_string();
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(&url).spawn().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(&url).spawn().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+fn fetch_media_bytes(url: &str) -> Result<Vec<u8>, String> {
+    if let Some(rest) = url.strip_prefix("data:") {
+        let Some((_meta, b64)) = rest.split_once(";base64,") else {
+            return Err("Format de données invalide.".to_string());
+        };
+        return decode_base64(b64);
+    }
+    let url = validate_public_media_url(url)?;
+    let mut cmd = std::process::Command::new("curl");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd
+        .args([
+            "-fsSL",
+            "--proto",
+            "=http,https",
+            "--proto-redir",
+            "=http,https",
+            "--max-redirs",
+            "5",
+            "--max-time",
+            "30",
+            "--max-filesize",
+            "20971520",
+            "--",
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("Impossible de lancer curl : {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "Téléchargement du média impossible.".to_string()
+        } else {
+            format!("Téléchargement impossible : {err}")
+        });
+    }
+    Ok(output.stdout)
+}
+
+#[tauri::command]
+pub async fn save_media_from_url(url: String, suggested_name: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = fetch_media_bytes(&url)?;
+        if bytes.is_empty() {
+            return Err("Le média téléchargé est vide.".to_string());
+        }
+        let detected = detect_image_ext(&bytes);
+        let mut base = sanitize_filename(&suggested_name);
+        if let Some(ext) = detected {
+            let lower = base.to_lowercase();
+            if !(lower.ends_with(".png")
+                || lower.ends_with(".jpg")
+                || lower.ends_with(".jpeg")
+                || lower.ends_with(".gif")
+                || lower.ends_with(".webp"))
+            {
+                base = format!("{base}.{ext}");
+            }
+        }
+        let Some(dest): Option<PathBuf> = rfd::FileDialog::new()
+            .set_title("Enregistrer le média")
+            .set_file_name(&base)
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        std::fs::write(&dest, &bytes).map_err(|e| format!("Écriture impossible : {e}"))?;
+        Ok(Some(dest.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn send_gif(engine: State<'_, Engine>, conversation_id: String, gif: magicplus_core::GifResult) -> Result<(), String> {
+    if gif.id.is_empty() || gif.id.len() > 64 || !gif.id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Identifiant GIF invalide".into());
+    }
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.send_giphy(&conversation_id, &gif).map_err(|e| e.to_string()))
+        .await.map_err(|e| e.to_string())?
+}
+
+
+#[tauri::command]
+pub async fn search_gifs(engine: State<'_, Engine>, query: String) -> Result<Vec<magicplus_core::GifResult>, String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.search_server_gifs(&query).map_err(|e| e.to_string()))
+        .await.map_err(|e| e.to_string())?
 }

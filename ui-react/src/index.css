@@ -14,13 +14,14 @@
     --mp-hairline: #e0e0e0;
     --mp-ink: #171717;
     --mp-muted: #666666;
-    --mp-brand: #3161a8;
-    --mp-signal: #3161a8;
+    --mp-brand: #4462f5;
+    --mp-signal: #4462f5;
     --mp-signal-ink: #ffffff;
-    --mp-signal-soft: #ebf1fa;
-    --mp-badge-bg: #3161a8;
+    --mp-signal-soft: #eef1ff;
+    --mp-badge-bg: #4462f5;
     --mp-lan: #3e9f67;
     --mp-lan-soft: #ebf6ef;
+    --mp-busy: #7c5cff;
     --mp-danger: #9f3e3e;
     --mp-danger-ink: #8a2f2f;
     --mp-danger-soft: #f7ecec;
@@ -59,14 +60,14 @@
     --field-border: #dcdcdc;
     --field-border-width: 1px;
     --field-border-hover: #c4c4c4;
-    --field-border-focus: #3161a8;
+    --field-border-focus: #4462f5;
     --field-shadow: none;
     --surface-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
     --overlay-shadow: 0 8px 24px rgba(0, 0, 0, 0.08), 0 0 0 1px #e2e2e2;
     --scrollbar: #d4d4d4;
-    --accent: #3161a8;
+    --accent: #4462f5;
     --accent-foreground: #ffffff;
-    --accent-soft-foreground: #264c85;
+    --accent-soft-foreground: #2f46c9;
     --success: #3e9f67;
     --success-foreground: #ffffff;
     --warning: #db9647;
@@ -77,16 +78,16 @@
     --default-foreground: #171717;
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
-    /* Bouton primaire de marque (#3161A8) */
-    --mp-btn-primary-bg: linear-gradient(180deg, #3c6db7 0%, #3161a8 100%);
-    --mp-btn-primary-hover: linear-gradient(180deg, #4779c4 0%, #3668b3 100%);
-    --mp-btn-primary-active: linear-gradient(180deg, #27508c 0%, #2e5da1 100%);
-    --mp-btn-primary-border: #254a82;
-    --mp-btn-primary-border-hover: #1f3f70;
+    /* Bouton primaire de marque (#4462F5) */
+    --mp-btn-primary-bg: linear-gradient(180deg, #5c77f7 0%, #4462f5 100%);
+    --mp-btn-primary-hover: linear-gradient(180deg, #6982f8 0%, #4f6cf6 100%);
+    --mp-btn-primary-active: linear-gradient(180deg, #324ee0 0%, #3d5af0 100%);
+    --mp-btn-primary-border: #334ee0;
+    --mp-btn-primary-border-hover: #2841c7;
     --mp-btn-primary-ink: #ffffff;
-    --mp-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.14);
-    --mp-btn-primary-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 2px 6px rgba(49, 97, 168, 0.26);
-    --mp-btn-primary-shadow-active: inset 0 2px 3px rgba(0, 0, 0, 0.26);
+    --mp-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 1px 2px rgba(0, 0, 0, 0.14);
+    --mp-btn-primary-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 6px rgba(68, 98, 245, 0.30);
+    --mp-btn-primary-shadow-active: inset 0 2px 3px rgba(0, 0, 0, 0.22);
 
     /* Surface des boutons tactiles */
     --mp-btn-outline-bg: linear-gradient(180deg, #ffffff 0%, #f5f5f5 100%);
@@ -115,13 +116,14 @@
     --mp-hairline: #111111;
     --mp-ink: #e0e0e0;
     --mp-muted: #8a8a8a;
-    --mp-brand: #3161a8;
-    --mp-signal: #4f81c9;
+    --mp-brand: #4462f5;
+    --mp-signal: #657ef7;
     --mp-signal-ink: #ffffff;
-    --mp-signal-soft: #131e30;
-    --mp-badge-bg: #3161a8;
+    --mp-signal-soft: #151b33;
+    --mp-badge-bg: #4462f5;
     --mp-lan: #3e9f67;
     --mp-lan-soft: #122219;
+    --mp-busy: #9277ff;
     --mp-danger: #9f3e3e;
     --mp-danger-ink: #dc7e7e;
     --mp-danger-soft: #261414;
@@ -159,14 +161,14 @@
     --field-border: #1e1e1e;
     --field-border-width: 1px;
     --field-border-hover: #2d2d2d;
-    --field-border-focus: #3161a8;
+    --field-border-focus: #4462f5;
     --field-shadow: none;
     --surface-shadow: 0 0 0 1px #2a2a2a, 0 1px 2px rgba(0, 0, 0, 0.35);
     --overlay-shadow: 0 0 0 1px #222222, 0 12px 32px rgba(0, 0, 0, 0.58);
     --scrollbar: #242424;
-    --accent: #3161a8;
+    --accent: #4462f5;
     --accent-foreground: #ffffff;
-    --accent-soft-foreground: #96b8ea;
+    --accent-soft-foreground: #9aadff;
     --success: #3e9f67;
     --success-foreground: #07190f;
     --warning: #db9647;
@@ -176,15 +178,15 @@
     --default: #161616;
     --default-foreground: #e0e0e0;
 
-    /* Bouton primaire de marque (#3161A8) */
-    --mp-btn-primary-bg: linear-gradient(180deg, #3c6db7 0%, #3161a8 100%);
-    --mp-btn-primary-hover: linear-gradient(180deg, #4779c4 0%, #3668b3 100%);
-    --mp-btn-primary-active: linear-gradient(180deg, #27508c 0%, #2e5da1 100%);
-    --mp-btn-primary-border: #254a82;
-    --mp-btn-primary-border-hover: #3b6db8;
-    --mp-btn-primary-ink: #f4f7fc;
-    --mp-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(0, 0, 0, 0.35);
-    --mp-btn-primary-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 2px 8px rgba(49, 97, 168, 0.3);
+    /* Bouton primaire de marque (#4462F5) */
+    --mp-btn-primary-bg: linear-gradient(180deg, #5c77f7 0%, #4462f5 100%);
+    --mp-btn-primary-hover: linear-gradient(180deg, #6982f8 0%, #4f6cf6 100%);
+    --mp-btn-primary-active: linear-gradient(180deg, #324ee0 0%, #3d5af0 100%);
+    --mp-btn-primary-border: #334ee0;
+    --mp-btn-primary-border-hover: #7087f8;
+    --mp-btn-primary-ink: #ffffff;
+    --mp-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.35);
+    --mp-btn-primary-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 8px rgba(68, 98, 245, 0.36);
     --mp-btn-primary-shadow-active: inset 0 2px 3px rgba(0, 0, 0, 0.34);
 
     --mp-btn-outline-bg: linear-gradient(180deg, #222222 0%, #1a1a1a 100%);
@@ -443,6 +445,7 @@
 }
 
 .tabs[data-orientation="vertical"] .tabs__tab {
+  min-width: 0 !important;
   width: 100% !important;
   height: 34px;
   justify-content: space-between !important;
@@ -477,9 +480,12 @@
 }
 
 .tabs.mp-nav-tabs[data-orientation="vertical"][data-collapsed="true"] .tabs__tab {
+  min-width: 0 !important;
+  width: 100% !important;
   height: 36px !important;
   justify-content: center !important;
   padding: 0 !important;
+  gap: 0 !important;
 }
 
 /* Fondu rapide au changement d'onglet */
@@ -769,13 +775,42 @@
   0%,
   100% {
     text-shadow:
-      0 0 6px var(--mp-fx-c1),
-      0 0 14px color-mix(in srgb, var(--mp-fx-c1) 70%, transparent);
+      0 0 5px var(--mp-fx-c1),
+      0 0 11px color-mix(in srgb, var(--mp-fx-c1) 70%, transparent);
   }
   50% {
     text-shadow:
-      0 0 10px var(--mp-fx-c1),
-      0 0 22px color-mix(in srgb, var(--mp-fx-c1) 85%, transparent);
+      0 0 8px var(--mp-fx-c1),
+      0 0 18px color-mix(in srgb, var(--mp-fx-c1) 88%, transparent);
+  }
+}
+
+@keyframes mp-name-pop-bounce {
+  0%,
+  72%,
+  100% {
+    transform: translate(0, 0) scale(1);
+    text-shadow:
+      2px 2px 0 var(--mp-fx-c2),
+      -0.5px -0.5px 0 rgba(0, 0, 0, 0.25);
+  }
+  18% {
+    transform: translate(-1.5px, -1.5px) scale(1.045);
+    text-shadow:
+      3.5px 3.5px 0 var(--mp-fx-c2),
+      -0.5px -0.5px 0 rgba(0, 0, 0, 0.25);
+  }
+  34% {
+    transform: translate(0.5px, 0.5px) scale(0.985);
+    text-shadow:
+      1.5px 1.5px 0 var(--mp-fx-c2),
+      -0.5px -0.5px 0 rgba(0, 0, 0, 0.25);
+  }
+  50% {
+    transform: translate(-0.5px, -0.5px) scale(1.015);
+    text-shadow:
+      2.5px 2.5px 0 var(--mp-fx-c2),
+      -0.5px -0.5px 0 rgba(0, 0, 0, 0.25);
   }
 }
 
@@ -795,6 +830,7 @@
 .mp-name-fx {
   display: inline-block;
   max-width: 100%;
+  vertical-align: bottom;
 }
 
 .mp-name-fx-gradient {
@@ -808,9 +844,12 @@
 
 .mp-name-fx-neon {
   color: #ffffff;
+  padding: 18px 20px;
+  margin: -18px -20px;
+  max-width: calc(100% + 40px);
   text-shadow:
-    0 0 6px var(--mp-fx-c1),
-    0 0 14px color-mix(in srgb, var(--mp-fx-c1) 72%, transparent);
+    0 0 5px var(--mp-fx-c1),
+    0 0 11px color-mix(in srgb, var(--mp-fx-c1) 70%, transparent);
   animation: mp-name-neon-pulse 2.6s ease-in-out infinite;
 }
 
@@ -819,6 +858,9 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  max-width: calc(100% + 12px);
   -webkit-text-stroke: 1.5px #111111;
   paint-order: stroke fill;
   filter: drop-shadow(0 1.5px 0 rgba(0, 0, 0, 0.65));
@@ -826,9 +868,14 @@
 
 .mp-name-fx-pop {
   color: var(--mp-fx-c1);
+  padding: 6px 8px;
+  margin: -6px -8px;
+  max-width: calc(100% + 16px);
+  transform-origin: left center;
   text-shadow:
     2px 2px 0 var(--mp-fx-c2),
     -0.5px -0.5px 0 rgba(0, 0, 0, 0.25);
+  animation: mp-name-pop-bounce 2.2s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
 }
 
 .mp-name-fx-gummy {
@@ -841,6 +888,9 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  max-width: calc(100% + 16px);
   transform-origin: center bottom;
   filter:
     drop-shadow(0 2px 0 color-mix(in srgb, var(--mp-fx-c2) 55%, #000000))
@@ -868,22 +918,37 @@
 @media (prefers-reduced-motion: reduce) {
   .mp-name-fx-gradient,
   .mp-name-fx-neon,
+  .mp-name-fx-pop,
   .mp-name-fx-gummy,
   .mp-name-fx-prism {
     animation: none;
   }
 }
 
-/* Éditeur de profil normalisé sur le gabarit des paramètres */
+/* Éditeur de profil normalisé et aéré */
 .mp-profile-editor-container {
   width: 100%;
-  max-width: 1040px;
+  max-width: 1120px;
 }
 
 .mp-profile-editor-dialog {
-  width: min(1000px, calc(100vw - 32px)) !important;
-  max-width: 1000px !important;
-  height: min(680px, calc(100vh - 40px)) !important;
+  width: min(1090px, calc(100vw - 32px)) !important;
+  max-width: 1090px !important;
+  height: min(710px, calc(100vh - 40px)) !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border-radius: 12px !important;
+}
+
+.mp-settings-container {
+  width: 100%;
+  max-width: 1120px;
+}
+
+.mp-settings-dialog {
+  width: min(1080px, calc(100vw - 32px)) !important;
+  max-width: 1080px !important;
+  height: min(760px, calc(100vh - 40px)) !important;
   min-height: 0 !important;
   padding: 0 !important;
   border-radius: 12px !important;
@@ -920,6 +985,24 @@
 [data-theme="dark"] .mp-mascot-dark,
 .dark .mp-mascot-dark {
   display: block;
+}
+
+/* État universel de chargement des boutons : même taille, fond grisé adapté au Spinner blanc HeroUI */
+.button[data-pending="true"] {
+  position: relative !important;
+  opacity: 1 !important;
+  pointer-events: none !important;
+  cursor: progress !important;
+  background: #8b8f98 !important;
+  border-color: #7b7f88 !important;
+  box-shadow: none !important;
+  transform: none !important;
+  color: #ffffff !important;
+}
+
+:is([data-theme="dark"], .dark) .button[data-pending="true"] {
+  background: #3d4047 !important;
+  border-color: #4c5059 !important;
 }
 
 /* Respect des préférences de réduction de mouvement */

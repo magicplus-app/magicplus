@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import { Button, Chip, Input, Label, SearchField, Switch, TextField } from "@heroui/react";
+import { Button, Chip, Input, Label, Modal, SearchField, Spinner, Switch, TextField } from "@heroui/react";
 import {
   Bell,
   ChevronRight,
@@ -151,6 +151,7 @@ function SettingRow({
 export function SettingsModal({
   isOpen,
   onClose,
+  onEditProfile,
   snapshot,
   onSaveProfile,
   onUpdateSettings,
@@ -165,9 +166,13 @@ export function SettingsModal({
   onForgetPeer,
   onChatPeer,
   onLogout,
+  onCheckUpdate,
+  onDownloadUpdate,
+  onInstallUpdate,
 }: {
   isOpen: boolean;
   onClose: () => void;
+  onEditProfile?: () => void;
   snapshot: AppSnapshot;
   onSaveProfile: (data: { deviceName?: string; pseudo?: string; bio?: string }) => Promise<void>;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -182,12 +187,16 @@ export function SettingsModal({
   onForgetPeer: (id: string) => void;
   onChatPeer: (id: string) => void;
   onLogout: () => Promise<void>;
+  onCheckUpdate?: () => void;
+  onDownloadUpdate?: () => void;
+  onInstallUpdate?: () => void;
 }) {
   const [section, setSection] = useState<SectionId>("account");
   const [accountSub, setAccountSub] = useState<AccountSubId>("account-info");
   const [query, setQuery] = useState("");
   const [deviceName, setDeviceName] = useState(snapshot.settings.deviceName);
   const [pseudo, setPseudo] = useState(snapshot.settings.pseudo);
+  const [savingProfile, setSavingProfile] = useState(false);
   const [saved, setSaved] = useState(false);
   const [manualInput, setManualInput] = useState("");
   const [showFullFingerprint, setShowFullFingerprint] = useState(false);
@@ -210,18 +219,6 @@ export function SettingsModal({
       setQuery("");
     }
   }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -299,8 +296,6 @@ export function SettingsModal({
     setAccountSub(current);
   };
 
-  if (!isOpen) return null;
-
   const account = snapshot.account;
   const displayName = account?.displayName || account?.username || snapshot.deviceName;
   const initials = displayName
@@ -351,26 +346,32 @@ export function SettingsModal({
   ];
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[2px] sm:p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Paramètres"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
+    <Modal
+      isOpen={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
       }}
     >
-      <div className="flex h-full max-h-[760px] w-full max-w-[1080px] overflow-hidden rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-ink)] shadow-2xl">
+      <Modal.Backdrop className="bg-black/55 backdrop-blur-[2px]">
+        <Modal.Container placement="center" size="lg" className="mp-settings-container p-3 sm:p-6">
+          <Modal.Dialog
+            aria-label="Paramètres"
+            className="mp-settings-dialog flex flex-row overflow-hidden border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] text-[var(--mp-ink)] shadow-2xl"
+          >
         {/* Barre latérale gauche façon Discord */}
         <aside className="flex w-[240px] shrink-0 flex-col border-r border-[var(--mp-hairline)] bg-[var(--mp-rail)] sm:w-[258px]">
           {/* Carte profil */}
           <div className="px-3.5 pb-3 pt-4">
             <button
               type="button"
-              onClick={() => scrollToAccountAnchor("account-identity")}
-              className="flex w-full items-center gap-3 rounded-[10px] px-2 py-2 text-left transition-colors hover:bg-[var(--mp-rail-hover)]"
+              onClick={() => {
+                if (onEditProfile) {
+                  onEditProfile();
+                } else {
+                  scrollToAccountAnchor("account-identity");
+                }
+              }}
+              className="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-2 py-2 text-left transition-colors hover:bg-[var(--mp-rail-hover)]"
             >
               <AvatarWithStatus
                 name={displayName}
@@ -383,7 +384,7 @@ export function SettingsModal({
                   {displayName}
                 </p>
                 <p className="mt-0.5 flex items-center gap-1 text-[12px] text-[var(--mp-muted)]">
-                  <span className="truncate">Modifier l'identité</span>
+                  <span className="truncate">Modifier le profil</span>
                   <Pencil className="h-3 w-3 shrink-0" />
                 </p>
               </div>
@@ -441,9 +442,13 @@ export function SettingsModal({
                           <span className="truncate">{item.label}</span>
                         </button>
 
-                        {/* Sous-sections avec trait indicateur vertical comme sur Discord */}
+                        {/* Sous-sections avec trait indicateur vertical aligné sous l'icône */}
                         {item.children && (active || normalizedQuery.length > 0) && (
-                          <div className="ml-4 border-l border-[var(--mp-hairline)] pl-2.5 pt-0.5">
+                          <div className="relative mb-1 ml-[17px] mt-1.5 flex flex-col gap-0.5 pl-[19px]">
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute bottom-1 left-0 top-1 w-[2px] bg-[var(--mp-ink)]/15"
+                            />
                             {item.children.map((child) => {
                               const subActive = active && accountSub === child.id;
                               return (
@@ -451,14 +456,17 @@ export function SettingsModal({
                                   key={child.id}
                                   type="button"
                                   onClick={() => scrollToAccountAnchor(child.id)}
-                                  className={`relative flex w-full items-center rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors ${
+                                  className={`relative flex w-full items-center py-1.5 pr-2 text-left text-[13px] transition-colors ${
                                     subActive
                                       ? "font-medium text-[var(--mp-ink)]"
                                       : "text-[var(--mp-muted)] hover:text-[var(--mp-ink)]"
                                   }`}
                                 >
                                   {subActive && (
-                                    <span className="absolute -left-[11px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[var(--mp-signal)]" />
+                                    <span
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute -left-[19.5px] bottom-1 top-1 w-[3px] bg-[var(--mp-signal)]"
+                                    />
                                   )}
                                   <span className="truncate">{child.label}</span>
                                 </button>
@@ -533,16 +541,46 @@ export function SettingsModal({
                       Infos du compte
                     </h3>
                     <div className="mt-3 divide-y divide-[var(--mp-hairline)] border-b border-[var(--mp-hairline)]">
-                      <SettingRow label="Nom d'utilisateur">
-                        <span className="text-[13.5px] text-[var(--mp-muted)]">
-                          @{account?.username || "local"}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onEditProfile) {
+                            onEditProfile();
+                          } else {
+                            scrollToAccountAnchor("account-identity");
+                          }
+                        }}
+                        aria-label="Modifier le profil depuis le nom d'utilisateur"
+                        className="group flex w-full cursor-pointer items-center justify-between gap-4 py-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--mp-signal)]/45"
+                      >
+                        <span className="min-w-0 flex-1 text-[14px] font-medium text-[var(--mp-ink)]">
+                          Nom d'utilisateur
                         </span>
-                      </SettingRow>
-                      <SettingRow label="Nom affiché">
-                        <span className="text-[13.5px] font-medium text-[var(--mp-ink)]">
-                          {displayName}
+                        <span className="-mr-2 flex shrink-0 items-center gap-2 rounded-[6px] px-2 py-1 text-[13.5px] text-[var(--mp-muted)] transition-colors group-hover:bg-[var(--mp-rail-hover)] group-hover:text-[var(--mp-ink)]">
+                          <span>@{account?.username || "local"}</span>
+                          <Pencil className="h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100" />
                         </span>
-                      </SettingRow>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onEditProfile) {
+                            onEditProfile();
+                          } else {
+                            scrollToAccountAnchor("account-identity");
+                          }
+                        }}
+                        aria-label="Modifier le profil depuis le nom affiché"
+                        className="group flex w-full cursor-pointer items-center justify-between gap-4 py-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--mp-signal)]/45"
+                      >
+                        <span className="min-w-0 flex-1 text-[14px] font-medium text-[var(--mp-ink)]">
+                          Nom affiché
+                        </span>
+                        <span className="-mr-2 flex shrink-0 items-center gap-2 rounded-[6px] px-2 py-1 text-[13.5px] font-medium text-[var(--mp-ink)] transition-colors group-hover:bg-[var(--mp-rail-hover)]">
+                          <span>{displayName}</span>
+                          <Pencil className="h-3.5 w-3.5 shrink-0 text-[var(--mp-muted)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100" />
+                        </span>
+                      </button>
                       <SettingRow
                         label="Type de compte"
                         description={
@@ -663,14 +701,31 @@ export function SettingsModal({
                       <Button
                         size="sm"
                         variant={hasProfileChanges ? "primary" : "outline"}
-                        isDisabled={!hasProfileChanges && !saved}
+                        isPending={savingProfile}
+                        isDisabled={!hasProfileChanges && !saved && !savingProfile}
                         onPress={async () => {
-                          await onSaveProfile({ deviceName, pseudo });
-                          setSaved(true);
-                          setTimeout(() => setSaved(false), 2000);
+                          setSavingProfile(true);
+                          try {
+                            await onSaveProfile({ deviceName, pseudo });
+                            setSaved(true);
+                            setTimeout(() => setSaved(false), 2000);
+                          } finally {
+                            setSavingProfile(false);
+                          }
                         }}
                       >
-                        Enregistrer
+                        {({ isPending }) => (
+                          <>
+                            <span className={isPending ? "invisible" : undefined}>Enregistrer</span>
+                            {isPending && (
+                              <Spinner
+                                size="sm"
+                                color="current"
+                                className="pointer-events-none absolute text-white"
+                              />
+                            )}
+                          </>
+                        )}
                       </Button>
                       {hasProfileChanges && (
                         <Button
@@ -855,8 +910,27 @@ export function SettingsModal({
                       </p>
                     </div>
                     <Button size="sm" variant="outline" isPending={netBusy} onPress={onRefreshNetwork}>
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Actualiser
+                      {({ isPending }) => (
+                        <>
+                          <span
+                            className={
+                              isPending
+                                ? "invisible flex items-center gap-1.5"
+                                : "flex items-center gap-1.5"
+                            }
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            Actualiser
+                          </span>
+                          {isPending && (
+                            <Spinner
+                              size="sm"
+                              color="current"
+                              className="pointer-events-none absolute text-white"
+                            />
+                          )}
+                        </>
+                      )}
                     </Button>
                   </div>
 
@@ -924,7 +998,18 @@ export function SettingsModal({
                         isPending={snapshot.firewallFixing}
                         onPress={onAllowFirewall}
                       >
-                        Autoriser
+                        {({ isPending }) => (
+                          <>
+                            <span className={isPending ? "invisible" : undefined}>Autoriser</span>
+                            {isPending && (
+                              <Spinner
+                                size="sm"
+                                color="current"
+                                className="pointer-events-none absolute text-white"
+                              />
+                            )}
+                          </>
+                        )}
                       </Button>
                     </div>
                   )}
@@ -1154,13 +1239,103 @@ export function SettingsModal({
               )}
 
               {/* === MISES À JOUR ET INFOS === */}
-              {section === "about" && (
+              {section === "about" && (() => {
+                const update = snapshot.update;
+                const state = update?.state ?? "idle";
+                const versionLabel = update?.current || snapshot.version;
+                const pct = Math.round((update?.progress ?? 0) * 100);
+                const updateDescription =
+                  state === "checking"
+                    ? "Recherche d'une nouvelle version…"
+                    : state === "up-to-date"
+                    ? `Vous utilisez déjà la dernière version (${versionLabel}).`
+                    : state === "available"
+                    ? `La version ${update?.latest || "récente"} est disponible.`
+                    : state === "downloading"
+                    ? `Téléchargement de la mise à jour (${pct} %).`
+                    : state === "ready"
+                    ? `La version ${update?.latest || ""} est prête à être installée.`
+                    : state === "failed"
+                    ? update?.error || "Vérification impossible pour le moment."
+                    : `Version actuelle : ${versionLabel}.`;
+
+                return (
                 <div className="space-y-7">
                   <div>
                     <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--mp-ink)]">
                       Mises à jour
                     </h3>
                     <div className="mt-3 divide-y divide-[var(--mp-hairline)] border-b border-[var(--mp-hairline)]">
+                      {snapshot.runtime === "desktop" && (
+                        <SettingRow
+                          label="Vérifier les mises à jour"
+                          description={updateDescription}
+                        >
+                          {state === "ready" ? (
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onPress={() => onInstallUpdate?.()}
+                            >
+                              Redémarrer
+                            </Button>
+                          ) : state === "available" && update?.canInstall ? (
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onPress={() => onDownloadUpdate?.()}
+                            >
+                              Télécharger
+                            </Button>
+                          ) : state === "downloading" ? (
+                            <Button size="sm" variant="primary" isPending>
+                              {({ isPending }) => (
+                                <>
+                                  <span className={isPending ? "invisible" : undefined}>
+                                    Télécharger
+                                  </span>
+                                  {isPending && (
+                                    <Spinner
+                                      size="sm"
+                                      color="current"
+                                      className="pointer-events-none absolute text-white"
+                                    />
+                                  )}
+                                </>
+                              )}
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              isPending={state === "checking"}
+                              onPress={() => onCheckUpdate?.()}
+                            >
+                              {({ isPending }) => (
+                                <>
+                                  <span
+                                    className={
+                                      isPending
+                                        ? "invisible flex items-center gap-1.5"
+                                        : "flex items-center gap-1.5"
+                                    }
+                                  >
+                                    <RefreshCw className="h-3.5 w-3.5" />
+                                    Vérifier
+                                  </span>
+                                  {isPending && (
+                                    <Spinner
+                                      size="sm"
+                                      color="current"
+                                      className="pointer-events-none absolute text-white"
+                                    />
+                                  )}
+                                </>
+                              )}
+                            </Button>
+                          )}
+                        </SettingRow>
+                      )}
                       <SettingRow
                         label="Mises à jour automatiques"
                         description="Vérifie et applique automatiquement les nouvelles versions stables."
@@ -1203,11 +1378,14 @@ export function SettingsModal({
                     </div>
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </div>
           </div>
         </section>
-      </div>
-    </div>
+          </Modal.Dialog>
+      </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
   );
 }

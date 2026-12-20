@@ -11,16 +11,19 @@
 //!   manuelle (`BLOB_DAYS = 0`).
 
 pub mod accounts;
+pub mod cache;
 pub mod db;
 pub mod discord;
 pub mod profile;
 pub mod s3;
+pub mod snowflake;
 pub mod social;
 
 use axum::{
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, Path, Query, State},
-    http::{header, HeaderMap, Method, StatusCode},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
     Json, Router,
@@ -30,6 +33,7 @@ use crypto_box::{
     aead::{Aead, OsRng},
     Nonce, PublicKey, SalsaBox, SecretKey,
 };
+use cache::{Cache, MAX_CACHED_MESSAGE_BYTES};
 use db::{Db, DbVal, StoreMsgError, TxStmt};
 use discord::{DiscordConfig, DiscordFlow};
 use rand::RngCore;
@@ -38,7 +42,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path as FsPath, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{io::AsyncWriteExt, sync::Notify};
@@ -72,7 +79,10 @@ pub struct RelayConfig {
     pub max_pending_messages: i64,
     pub database_url: Option<String>,
     pub db_max_connections: u32,
+    pub redis_url: Option<String>,
     pub s3: Option<S3Config>,
+    pub assets_s3: Option<S3Config>,
+    pub assets_public_url: Option<String>,
     pub discord: Option<DiscordConfig>,
 }
 
@@ -86,7 +96,10 @@ impl Default for RelayConfig {
             max_pending_messages: MAX_PENDING_MESSAGES,
             database_url: None,
             db_max_connections: 16,
+            redis_url: None,
             s3: None,
+            assets_s3: None,
+            assets_public_url: None,
             discord: None,
         }
     }
@@ -102,11 +115,20 @@ impl RelayConfig {
             .or_else(|| std::env::var("MAGICPLUS_RELAIS_DATABASE_URL").ok())
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
+        let redis_url = std::env::var("REDIS_URL")
+            .ok()
+            .or_else(|| std::env::var("MAGICPLUS_RELAIS_REDIS_URL").ok())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
         let db_max_connections = std::env::var("MAGICPLUS_RELAIS_DB_MAX_CONNS")
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok())
             .filter(|&v| v > 0)
             .unwrap_or(16);
+        let (assets_s3, assets_public_url) = match S3Config::assets_from_env() {
+            Some((cfg, url)) => (Some(cfg), Some(url)),
+            None => (None, None),
+        };
         Self {
             message_days: env_i64("MAGICPLUS_RELAIS_MESSAGE_DAYS", MESSAGE_DAYS),
             blob_days: env_i64("MAGICPLUS_RELAIS_BLOB_DAYS", BLOB_DAYS),
@@ -115,7 +137,10 @@ impl RelayConfig {
             max_pending_messages: env_i64("MAGICPLUS_RELAIS_MAX_PENDING_MESSAGES", MAX_PENDING_MESSAGES),
             database_url,
             db_max_connections,
+            redis_url,
             s3: S3Config::from_env(),
+            assets_s3,
+            assets_public_url,
             discord: DiscordConfig::from_env(),
         }
     }
@@ -191,14 +216,25 @@ pub struct Relay {
     blobs: PathBuf,
     secret: SecretKey,
     config: RelayConfig,
+    cache: Option<Cache>,
     s3: Option<S3Client>,
+    assets_s3: Option<S3Client>,
+    assets_public_url: Option<String>,
     /// Défis en cours (en base64) → appareil et échéance.
     challenges: Mutex<HashMap<String, (String, Instant)>>,
     sessions: Mutex<HashMap<String, (String, Instant)>>,
     /// Réveil des relevés en attente, par appareil.
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
+    /// Réveil des relevés sociaux (amis, demandes, profils) en attente, par `discord_id`.
+    social_waiters: Mutex<HashMap<String, Arc<Notify>>>,
+    /// Révisions sociales locales par `discord_id` (repli sans Redis).
+    social_revs: Mutex<HashMap<String, u64>>,
+    /// Séquence monotone de révision sociale initialisée à l'horodatage courant.
+    social_seq: AtomicU64,
     /// Essais de connexion ratés récents, par compte (et par appareil sur ce compte).
     failures: Mutex<HashMap<String, Vec<Instant>>>,
+    /// Limitation de débit globale (fenêtre glissante, par clé endpoint/IP ou appareil).
+    rate_limits: Mutex<HashMap<String, Vec<Instant>>>,
     /// Fichiers dont un morceau est en cours d'écriture (un seul à la fois par fichier).
     uploading: Mutex<HashSet<String>>,
     discord_flows: Mutex<HashMap<String, DiscordFlow>>,
@@ -250,47 +286,107 @@ impl Relay {
             Some(s3_cfg) => Some(S3Client::new(s3_cfg)?),
             None => None,
         };
+        let assets_s3 = match config.assets_s3.clone() {
+            Some(s3_cfg) => Some(S3Client::new(s3_cfg)?),
+            None => None,
+        };
+        let assets_public_url = config.assets_public_url.clone().filter(|s| !s.is_empty());
         let db = Db::open_sqlite(&dir.join("relais.db"))?;
         Ok(Arc::new(Self {
             db,
             blobs: dir.join("blobs"),
             secret,
             config,
+            cache: None,
             s3,
+            assets_s3,
+            assets_public_url,
             challenges: Mutex::default(),
             sessions: Mutex::default(),
             waiters: Mutex::default(),
+            social_waiters: Mutex::default(),
+            social_revs: Mutex::default(),
+            social_seq: AtomicU64::new((now_ms().max(1)) as u64),
             failures: Mutex::default(),
+            rate_limits: Mutex::default(),
             uploading: Mutex::default(),
             discord_flows: Mutex::default(),
         }))
     }
 
     /// Ouvre (ou crée) le relais en mode asynchrone (PostgreSQL si `config.database_url` est défini,
-    /// sinon fallback SQLite local).
+    /// sinon fallback SQLite local ; Redis si `config.redis_url` est défini, sinon fallback mémoire).
     pub async fn open_with_config_async(dir: &FsPath, config: RelayConfig) -> anyhow::Result<Arc<Self>> {
         let secret = load_or_create_secret(dir)?;
         let s3 = match config.s3.clone() {
             Some(s3_cfg) => Some(S3Client::new(s3_cfg)?),
             None => None,
         };
+        let assets_s3 = match config.assets_s3.clone() {
+            Some(s3_cfg) => Some(S3Client::new(s3_cfg)?),
+            None => None,
+        };
+        let assets_public_url = config.assets_public_url.clone().filter(|s| !s.is_empty());
+        let cache = match config.redis_url.as_deref() {
+            Some(url) => {
+                let safe_url = cache::redact_url(url);
+                let mut connected = None;
+                for attempt in 1..=3 {
+                    match Cache::connect(url).await {
+                        Ok(c) => {
+                            tracing::info!("cache Redis connecté ({safe_url})");
+                            connected = Some(c);
+                            break;
+                        }
+                        Err(err) => {
+                            tracing::warn!("connexion Redis ({safe_url}) tentative {attempt}/3 échouée : {err}");
+                            if attempt < 3 {
+                                tokio::time::sleep(Duration::from_secs(1)).await;
+                            }
+                        }
+                    }
+                }
+                if connected.is_none() {
+                    tracing::warn!("Redis indisponible ({safe_url}), démarrage avec cache mémoire local");
+                }
+                connected
+            }
+            None => None,
+        };
         let db = match config.database_url.as_deref() {
             Some(url) => Db::connect_postgres(url, config.db_max_connections).await?,
             None => Db::open_sqlite(&dir.join("relais.db"))?,
         };
-        Ok(Arc::new(Self {
+        db.backfill_snowflakes().await?;
+        let relay = Arc::new(Self {
             db,
             blobs: dir.join("blobs"),
             secret,
             config,
+            cache,
             s3,
+            assets_s3,
+            assets_public_url,
             challenges: Mutex::default(),
             sessions: Mutex::default(),
             waiters: Mutex::default(),
+            social_waiters: Mutex::default(),
+            social_revs: Mutex::default(),
+            social_seq: AtomicU64::new((now_ms().max(1)) as u64),
             failures: Mutex::default(),
+            rate_limits: Mutex::default(),
             uploading: Mutex::default(),
             discord_flows: Mutex::default(),
-        }))
+        });
+        let backfill_relay = Arc::clone(&relay);
+        tokio::spawn(async move {
+            discord::backfill_discord_avatars(backfill_relay).await;
+        });
+        Ok(relay)
+    }
+
+    pub fn assets_cdn_url(&self) -> Option<&str> {
+        self.assets_public_url.as_deref().filter(|_| self.assets_s3.is_some())
     }
 
     pub fn public_key(&self) -> PublicKey {
@@ -299,6 +395,14 @@ impl Relay {
 
     pub fn database_kind(&self) -> &'static str {
         self.db.kind()
+    }
+
+    pub fn cache_kind(&self) -> &'static str {
+        if self.cache.is_some() {
+            "redis"
+        } else {
+            "memory"
+        }
     }
 
     pub fn storage_kind(&self) -> &'static str {
@@ -317,13 +421,113 @@ impl Relay {
         self.waiters.lock().unwrap_or_else(|p| p.into_inner()).entry(device.to_string()).or_default().clone()
     }
 
-    /// Appareil de la session (`Authorization: Bearer …`).
-    fn device(&self, headers: &HeaderMap) -> ApiResult<String> {
-        let token = headers
+    pub(crate) fn social_waiter(&self, user_id: &str) -> Arc<Notify> {
+        let mut waiters = self.social_waiters.lock().unwrap_or_else(|p| p.into_inner());
+        if waiters.len() > 50_000 {
+            waiters.retain(|_, n| Arc::strong_count(n) > 1);
+        }
+        waiters.entry(user_id.to_string()).or_default().clone()
+    }
+
+    pub(crate) async fn social_rev(&self, user_id: &str) -> u64 {
+        if let Some(cache) = &self.cache {
+            if let Some(rev) = cache.get_counter(&format!("srev:{user_id}")).await {
+                return rev;
+            }
+        }
+        self.social_revs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(user_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub(crate) async fn notify_social(&self, user_id: &str) {
+        let next = self.social_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        {
+            let mut revs = self.social_revs.lock().unwrap_or_else(|p| p.into_inner());
+            if revs.len() > 100_000 {
+                revs.clear();
+            }
+            revs.insert(user_id.to_string(), next);
+        }
+        if let Some(cache) = &self.cache {
+            let _ = cache
+                .incr_window(&format!("srev:{user_id}"), Duration::from_secs(30 * 86_400))
+                .await;
+        }
+        self.social_waiter(user_id).notify_waiters();
+    }
+
+    pub(crate) async fn notify_social_pair(&self, a: &str, b: &str) {
+        self.notify_social(a).await;
+        if b != a {
+            self.notify_social(b).await;
+        }
+    }
+
+    pub(crate) fn check_rate_limit(&self, key: &str, max: usize, window: Duration) -> ApiResult<()> {
+        let now = Instant::now();
+        let mut limits = self.rate_limits.lock().unwrap_or_else(|p| p.into_inner());
+        if limits.len() > 100_000 {
+            limits.retain(|_, list| {
+                list.retain(|at| now.saturating_duration_since(*at) < window);
+                !list.is_empty()
+            });
+            if limits.len() > 100_000 && !limits.contains_key(key) {
+                return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "trop de requêtes, réessayez plus tard"));
+            }
+        }
+        let list = limits.entry(key.to_string()).or_default();
+        list.retain(|at| now.saturating_duration_since(*at) < window);
+        if list.len() >= max {
+            return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "trop de requêtes, réessayez dans un instant"));
+        }
+        list.push(now);
+        Ok(())
+    }
+
+    pub(crate) async fn check_rate_limit_async(&self, key: &str, max: usize, window: Duration) -> ApiResult<()> {
+        if let Some(cache) = &self.cache {
+            if let Some(allowed) = cache.rate_limit(key, max, window).await {
+                return if allowed {
+                    Ok(())
+                } else {
+                    Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "trop de requêtes, réessayez dans un instant"))
+                };
+            }
+        }
+        self.check_rate_limit(key, max, window)
+    }
+
+    fn bearer_token(headers: &HeaderMap) -> ApiResult<&str> {
+        headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
-            .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "session manquante"))?;
+            .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "session manquante"))
+    }
+
+    /// Appareil de la session (`Authorization: Bearer …`).
+    #[allow(dead_code)]
+    fn device(&self, headers: &HeaderMap) -> ApiResult<String> {
+        let token = Self::bearer_token(headers)?;
+        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        match sessions.get(token) {
+            Some((device, expires)) if *expires > Instant::now() => Ok(device.clone()),
+            _ => Err(ApiError::new(StatusCode::UNAUTHORIZED, "session expirée")),
+        }
+    }
+
+    /// Appareil de la session (`Authorization: Bearer …`) via Redis si actif, sinon mémoire locale.
+    pub(crate) async fn device_async(&self, headers: &HeaderMap) -> ApiResult<String> {
+        let token = Self::bearer_token(headers)?;
+        if let Some(cache) = &self.cache {
+            if let Some(device) = cache.get_string(&format!("sess:{token}")).await {
+                return Ok(device);
+            }
+        }
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
         match sessions.get(token) {
             Some((device, expires)) if *expires > Instant::now() => Ok(device.clone()),
@@ -378,6 +582,10 @@ impl Relay {
             blob_cleanup.push((id, key, upload_id));
         }
         if let Some(s3) = &self.s3 {
+            let cache_keys: Vec<String> = msg_s3_keys.iter().map(|k| format!("s3_msg:{k}")).collect();
+            if let Some(cache) = &self.cache {
+                cache.del_many(&cache_keys).await;
+            }
             for key in msg_s3_keys {
                 if let Err(error) = s3.delete_object(&key).await {
                     tracing::warn!("suppression S3 message {key} : {error}");
@@ -398,13 +606,51 @@ impl Relay {
         self.challenges.lock().unwrap_or_else(|p| p.into_inner()).retain(|_, (_, at)| *at > instant);
         self.sessions.lock().unwrap_or_else(|p| p.into_inner()).retain(|_, (_, at)| *at > instant);
         self.discord_flows.lock().unwrap_or_else(|p| p.into_inner()).retain(|_, f| f.expires > instant);
+        self.rate_limits.lock().unwrap_or_else(|p| p.into_inner()).retain(|_, list| {
+            list.retain(|at| instant.saturating_duration_since(*at) < Duration::from_secs(15 * 60));
+            !list.is_empty()
+        });
         Ok(())
     }
 }
 
 // ------------------------------------------------------------------ routes
 
-fn origin_allowed(origin: &str, extra: &[String]) -> bool {
+pub(crate) fn request_ip(headers: &HeaderMap) -> String {
+    if let Some(ip) = headers.get("cf-connecting-ip").and_then(|v| v.to_str().ok()).map(str::trim) {
+        if !ip.is_empty() && ip.len() <= 64 {
+            return ip.to_string();
+        }
+    }
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        if let Some(first) = xff.split(',').next().map(str::trim) {
+            if !first.is_empty() && first.len() <= 64 {
+                return first.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+fn rate_limit_ip_key(scope: &str, headers: &HeaderMap) -> String {
+    let ip = request_ip(headers);
+    if ip.is_empty() {
+        format!("{scope}:local")
+    } else {
+        format!("{scope}:{ip}")
+    }
+}
+
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.entry(header::X_CONTENT_TYPE_OPTIONS).or_insert(HeaderValue::from_static("nosniff"));
+    headers.entry(header::X_FRAME_OPTIONS).or_insert(HeaderValue::from_static("DENY"));
+    headers.entry(header::REFERRER_POLICY).or_insert(HeaderValue::from_static("no-referrer"));
+    resp
+}
+
+fn origin_allowed(origin: &str, extra: &[String], allow_localhost: bool) -> bool {
     if extra.iter().any(|item| item == "*" || item.eq_ignore_ascii_case(origin)) {
         return true;
     }
@@ -418,6 +664,9 @@ fn origin_allowed(origin: &str, extra: &[String]) -> bool {
             | "tauri://localhost"
     ) {
         return true;
+    }
+    if !allow_localhost {
+        return false;
     }
     for prefix in ["http://127.0.0.1:", "http://localhost:", "https://127.0.0.1:", "https://localhost:"] {
         if let Some(port) = o.strip_prefix(prefix) {
@@ -436,9 +685,17 @@ fn cors_layer() -> CorsLayer {
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
         .collect();
+    let allow_localhost = !matches!(
+        std::env::var("MAGICPLUS_RELAIS_ALLOW_LOCALHOST_CORS")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "0" | "false" | "no"
+    );
     CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(move |value, _| {
-            value.to_str().map(|s| origin_allowed(s, &extra)).unwrap_or(false)
+            value.to_str().map(|s| origin_allowed(s, &extra, allow_localhost)).unwrap_or(false)
         }))
         .allow_methods([
             Method::GET,
@@ -501,6 +758,7 @@ pub fn router(relay: Arc<Relay>) -> Router {
         .route("/v1/accounts/{name}/devices", put(accounts::update_devices))
         .route("/v1/accounts/{name}/credentials", put(accounts::update_credentials))
         .layer(DefaultBodyLimit::max(MAX_BATCH.min(8) * MAX_MESSAGE_BYTES * 4 / 3 + 64 * 1024))
+        .layer(middleware::from_fn(security_headers))
         .layer(cors_layer())
         .with_state(relay)
 }
@@ -516,7 +774,10 @@ struct Info {
     message_days: i64,
     blob_days: i64,
     database: &'static str,
+    cache: &'static str,
     storage: &'static str,
+    #[serde(rename = "assetsCdn", skip_serializing_if = "Option::is_none")]
+    assets_cdn: Option<String>,
     retention: &'static str,
     #[serde(rename = "discordOAuth")]
     discord_oauth: bool,
@@ -537,7 +798,9 @@ async fn info(State(relay): State<Arc<Relay>>) -> Json<Info> {
         message_days: relay.config.message_days,
         blob_days: relay.config.blob_days,
         database: relay.database_kind(),
+        cache: relay.cache_kind(),
         storage: relay.storage_kind(),
+        assets_cdn: relay.assets_cdn_url().map(str::to_string),
         retention,
         discord_oauth: relay.config.discord.is_some(),
     })
@@ -551,18 +814,30 @@ struct ChallengeRequest {
     device_id: String,
 }
 
-async fn challenge(State(relay): State<Arc<Relay>>, Json(request): Json<ChallengeRequest>) -> ApiResult<Json<serde_json::Value>> {
+async fn challenge(
+    State(relay): State<Arc<Relay>>,
+    headers: HeaderMap,
+    Json(request): Json<ChallengeRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    relay.check_rate_limit_async(&rate_limit_ip_key("challenge", &headers), 60, Duration::from_secs(60)).await?;
     if !valid_device_id(&request.device_id) {
         return Err(ApiError::bad("identifiant d'appareil invalide"));
     }
     let mut bytes = [0_u8; 32];
     OsRng.fill_bytes(&mut bytes);
+    let encoded = B64.encode(bytes);
+    if let Some(cache) = &relay.cache {
+        cache.set_string(&format!("chal:{encoded}"), &request.device_id, CHALLENGE).await;
+    }
+    let now = Instant::now();
     let mut challenges = relay.challenges.lock().unwrap_or_else(|p| p.into_inner());
+    if challenges.len() > 10_000 {
+        challenges.retain(|_, (_, until)| *until > now);
+    }
     if challenges.len() > 100_000 {
         return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "trop de demandes"));
     }
-    let encoded = B64.encode(bytes);
-    challenges.insert(encoded.clone(), (request.device_id, Instant::now() + CHALLENGE));
+    challenges.insert(encoded.clone(), (request.device_id, now + CHALLENGE));
     Ok(Json(serde_json::json!({ "challenge": encoded })))
 }
 
@@ -583,16 +858,39 @@ pub fn proof_plaintext(challenge: &[u8], device_id: &str) -> Vec<u8> {
     plain
 }
 
-async fn session(State(relay): State<Arc<Relay>>, Json(request): Json<SessionRequest>) -> ApiResult<Json<serde_json::Value>> {
+async fn session(
+    State(relay): State<Arc<Relay>>,
+    headers: HeaderMap,
+    Json(request): Json<SessionRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    relay.check_rate_limit_async(&rate_limit_ip_key("session", &headers), 60, Duration::from_secs(60)).await?;
     let refused = || ApiError::new(StatusCode::UNAUTHORIZED, "preuve refusée");
     let public = decode_key(&request.public_key).ok_or_else(|| ApiError::bad("clé publique invalide"))?;
-    relay
-        .challenges
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .remove(&request.challenge)
-        .filter(|(device, until)| *device == request.device_id && *until > Instant::now())
-        .ok_or_else(refused)?;
+    let challenge_ok = if let Some(cache) = &relay.cache {
+        match cache.getdel_string(&format!("chal:{}", request.challenge)).await {
+            Some(Some(device)) => {
+                relay.challenges.lock().unwrap_or_else(|p| p.into_inner()).remove(&request.challenge);
+                device == request.device_id
+            }
+            Some(None) => false,
+            None => relay
+                .challenges
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&request.challenge)
+                .is_some_and(|(device, until)| device == request.device_id && until > Instant::now()),
+        }
+    } else {
+        relay
+            .challenges
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&request.challenge)
+            .is_some_and(|(device, until)| device == request.device_id && until > Instant::now())
+    };
+    if !challenge_ok {
+        return Err(refused());
+    }
     let expected = B64.decode(&request.challenge).map_err(|_| refused())?;
     let nonce: [u8; 24] = B64.decode(&request.nonce).ok().and_then(|n| n.try_into().ok()).ok_or_else(refused)?;
     let proof = B64.decode(&request.proof).map_err(|_| refused())?;
@@ -600,11 +898,28 @@ async fn session(State(relay): State<Arc<Relay>>, Json(request): Json<SessionReq
     if plain != proof_plaintext(&expected, &request.device_id) {
         return Err(refused());
     }
-    let known = relay
-        .db
-        .query_opt("SELECT public_key FROM devices WHERE id = ?1", &[DbVal::from(request.device_id.as_str())])
-        .await?
-        .map(|r| r.text(0));
+    let pk_cache_key = format!("dev_pk:{}", request.device_id);
+    let known = if let Some(cache) = &relay.cache {
+        if let Some(cached) = cache.get_string(&pk_cache_key).await {
+            Some(cached)
+        } else {
+            let db_pk = relay
+                .db
+                .query_opt("SELECT public_key FROM devices WHERE id = ?1", &[DbVal::from(request.device_id.as_str())])
+                .await?
+                .map(|r| r.text(0));
+            if let Some(ref pk) = db_pk {
+                cache.set_string(&pk_cache_key, pk, Duration::from_secs(600)).await;
+            }
+            db_pk
+        }
+    } else {
+        relay
+            .db
+            .query_opt("SELECT public_key FROM devices WHERE id = ?1", &[DbVal::from(request.device_id.as_str())])
+            .await?
+            .map(|r| r.text(0))
+    };
     let key = B64.encode(public.as_bytes());
     match known {
         Some(stored) if stored != key => {
@@ -631,14 +946,24 @@ async fn session(State(relay): State<Arc<Relay>>, Json(request): Json<SessionReq
                     ],
                 )
                 .await?;
+            if let Some(cache) = &relay.cache {
+                cache.set_string(&pk_cache_key, &key, Duration::from_secs(600)).await;
+            }
         }
     }
     let token = random_hex(32);
-    relay
-        .sessions
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .insert(token.clone(), (request.device_id, Instant::now() + SESSION));
+    if let Some(cache) = &relay.cache {
+        cache.set_string(&format!("sess:{token}"), &request.device_id, SESSION).await;
+    }
+    let now = Instant::now();
+    let mut sessions = relay.sessions.lock().unwrap_or_else(|p| p.into_inner());
+    if sessions.len() > 10_000 {
+        sessions.retain(|_, (_, expires)| *expires > now);
+    }
+    if sessions.len() > 100_000 {
+        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "trop de sessions actives"));
+    }
+    sessions.insert(token.clone(), (request.device_id, now + SESSION));
     Ok(Json(serde_json::json!({ "token": token, "expiresIn": SESSION.as_secs() })))
 }
 
@@ -656,7 +981,7 @@ struct SendRequest {
 }
 
 async fn send_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(request): Json<SendRequest>) -> ApiResult<Json<serde_json::Value>> {
-    let sender = relay.device(&headers)?;
+    let sender = relay.device_async(&headers).await?;
     if request.messages.is_empty() || request.messages.len() > MAX_BATCH {
         return Err(ApiError::bad(format!("1 à {MAX_BATCH} messages par envoi")));
     }
@@ -673,13 +998,20 @@ async fn send_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json
     }
     let now = now_ms();
     // Si S3 est configuré, les paquets chiffrés sont enregistrés dans S3 (Garage) et la base garde
-    // seulement les métadonnées + clé S3.
+    // seulement les métadonnées + clé S3. Les petits paquets sont pré-chauffés dans Redis pour
+    // éviter un GET Garage immédiat à la lecture par le destinataire.
     let mut prepared: Vec<(String, Vec<u8>, i64, Option<String>)> = Vec::with_capacity(decoded.len());
+    let mut warm_cache: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some(s3) = &relay.s3 {
         for (to, payload) in decoded {
             let size = payload.len() as i64;
             let s3_key = format!("messages/{to}/{}-{}.bin", now, random_hex(12));
+            let cache_copy = (relay.cache.is_some() && payload.len() <= MAX_CACHED_MESSAGE_BYTES)
+                .then(|| payload.clone());
             s3.put_object(&s3_key, payload, "application/octet-stream").await.map_err(ApiError::internal)?;
+            if let Some(bytes) = cache_copy {
+                warm_cache.push((format!("s3_msg:{s3_key}"), bytes));
+            }
             prepared.push((to, Vec::new(), size, Some(s3_key)));
         }
     } else {
@@ -715,6 +1047,11 @@ async fn send_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json
             });
         }
     };
+    if let Some(cache) = &relay.cache {
+        for (key, bytes) in warm_cache {
+            cache.set_bytes(&key, &bytes, Duration::from_secs(600)).await;
+        }
+    }
     for (_, recipient) in &saved {
         relay.waiter(recipient).notify_waiters();
     }
@@ -770,7 +1107,23 @@ async fn hydrate_messages(relay: &Relay, rows: Vec<MessageRow>, include_to: bool
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let bytes = match (&relay.s3, row.s3_key) {
-            (Some(s3), Some(key)) => s3.get_object_bytes(&key).await.map_err(ApiError::internal)?,
+            (Some(s3), Some(key)) => {
+                let cache_key = format!("s3_msg:{key}");
+                if let Some(cached) = match &relay.cache {
+                    Some(c) => c.get_bytes(&cache_key).await,
+                    None => None,
+                } {
+                    cached
+                } else {
+                    let fetched = s3.get_object_bytes(&key).await.map_err(ApiError::internal)?;
+                    if fetched.len() <= MAX_CACHED_MESSAGE_BYTES {
+                        if let Some(cache) = &relay.cache {
+                            cache.set_bytes(&cache_key, &fetched, Duration::from_secs(600)).await;
+                        }
+                    }
+                    fetched
+                }
+            }
             _ => row.payload,
         };
         out.push(IncomingMessage {
@@ -813,7 +1166,7 @@ async fn pending_rows(relay: &Relay, device: &str, after: i64) -> ApiResult<Vec<
 }
 
 async fn fetch_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Query(query): Query<FetchQuery>) -> ApiResult<Json<serde_json::Value>> {
-    let device = relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
     let waiter = relay.waiter(&device);
     let deadline = Instant::now() + Duration::from_secs(query.wait.min(LONG_POLL_MAX));
     loop {
@@ -829,7 +1182,7 @@ async fn fetch_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Que
 }
 
 async fn fetch_history(State(relay): State<Arc<Relay>>, headers: HeaderMap, Query(query): Query<HistoryQuery>) -> ApiResult<Json<serde_json::Value>> {
-    let device = relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
     let limit = query.limit.clamp(1, 500);
     let rows = relay
         .db
@@ -864,7 +1217,7 @@ struct AckRequest {
 }
 
 async fn ack_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(request): Json<AckRequest>) -> ApiResult<Json<serde_json::Value>> {
-    let device = relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
     if relay.config.message_days == 0 {
         // Rétention indéterminée : on sort les messages de la boîte d'arrivée sans les supprimer.
         let archived = relay
@@ -893,6 +1246,10 @@ async fn ack_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(
                 &[DbVal::from(device.as_str()), DbVal::from(request.up_to)],
             )
             .await?;
+        if let Some(cache) = &relay.cache {
+            let cache_keys: Vec<String> = s3_keys.iter().map(|k| format!("s3_msg:{k}")).collect();
+            cache.del_many(&cache_keys).await;
+        }
         if let Some(s3) = &relay.s3 {
             for key in s3_keys {
                 let _ = s3.delete_object(&key).await;
@@ -903,7 +1260,7 @@ async fn ack_messages(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(
 }
 
 async fn delete_message(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<serde_json::Value>> {
-    let device = relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
     let row = relay
         .db
         .query_opt(
@@ -916,6 +1273,11 @@ async fn delete_message(State(relay): State<Arc<Relay>>, headers: HeaderMap, Pat
     };
     let maybe_key = r.opt_text(0);
     relay.db.execute("DELETE FROM messages WHERE id = ?1", &[DbVal::from(id)]).await?;
+    if let Some(key) = &maybe_key {
+        if let Some(cache) = &relay.cache {
+            cache.del(&format!("s3_msg:{key}")).await;
+        }
+    }
     if let (Some(s3), Some(key)) = (&relay.s3, maybe_key) {
         let _ = s3.delete_object(&key).await;
     }
@@ -932,7 +1294,7 @@ async fn delete_messages(
     headers: HeaderMap,
     Json(request): Json<DeleteMessagesRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let device = relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
     if request.ids.is_empty() || request.ids.len() > 500 {
         return Err(ApiError::bad("1 à 500 identifiants par suppression"));
     }
@@ -955,6 +1317,10 @@ async fn delete_messages(
             }
         }
     }
+    if let Some(cache) = &relay.cache {
+        let cache_keys: Vec<String> = s3_keys.iter().map(|k| format!("s3_msg:{k}")).collect();
+        cache.del_many(&cache_keys).await;
+    }
     if let Some(s3) = &relay.s3 {
         for key in s3_keys {
             let _ = s3.delete_object(&key).await;
@@ -973,7 +1339,7 @@ struct CreateBlob {
 }
 
 async fn create_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(request): Json<CreateBlob>) -> ApiResult<Json<serde_json::Value>> {
-    let owner = relay.device(&headers)?;
+    let owner = relay.device_async(&headers).await?;
     if request.size == 0 || request.size > MAX_BLOB_BYTES {
         return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "taille de fichier refusée"));
     }
@@ -1045,7 +1411,7 @@ async fn upload_part(
     Path((id, n)): Path<(String, i64)>,
     body: Bytes,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let owner = relay.device(&headers)?;
+    let owner = relay.device_async(&headers).await?;
     if !valid_blob_id(&id) {
         return Err(ApiError::bad("fichier invalide"));
     }
@@ -1111,7 +1477,7 @@ async fn upload_part(
 }
 
 async fn complete_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<serde_json::Value>> {
-    let owner = relay.device(&headers)?;
+    let owner = relay.device_async(&headers).await?;
     let row = relay
         .db
         .query_opt(
@@ -1151,7 +1517,7 @@ async fn complete_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path
 }
 
 async fn download_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(id): Path<String>) -> ApiResult<Response> {
-    let device = relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
     if !valid_blob_id(&id) {
         return Err(ApiError::bad("fichier invalide"));
     }
@@ -1176,7 +1542,7 @@ async fn download_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path
 }
 
 async fn delete_blob(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<serde_json::Value>> {
-    let device = relay.device(&headers)?;
+    let device = relay.device_async(&headers).await?;
     if !valid_blob_id(&id) {
         return Err(ApiError::bad("fichier invalide"));
     }

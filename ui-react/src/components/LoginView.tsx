@@ -1,5 +1,6 @@
-import { Button, Chip } from "@heroui/react";
-import { Wifi, Lock, RefreshCw } from "./Icons";
+import { useEffect, useRef } from "react";
+import { Button, Chip, Spinner, toast } from "@heroui/react";
+import { Wifi, RefreshCw } from "./Icons";
 import type { RelayStatus } from "../lib/types";
 import { MagicPlusMark } from "./MagicPlusLogo";
 
@@ -18,61 +19,65 @@ export function LoginView({
   onLogin: () => void;
   onRetry: () => void;
 }) {
+  const lastErrorRef = useRef<string>("");
+
+  useEffect(() => {
+    if (!error) {
+      lastErrorRef.current = "";
+      return;
+    }
+    if (error !== lastErrorRef.current) {
+      lastErrorRef.current = error;
+      toast.danger("Connexion impossible", { description: error, timeout: 5000 });
+    }
+  }, [error]);
+
   return (
     <div className="flex h-full w-full items-center justify-center bg-[var(--mp-frame)] px-6">
       <div className="w-full max-w-[400px] rounded-[12px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-8 shadow-[var(--mp-dock-shadow)]">
         {/* Identité */}
         <div className="flex items-center gap-3">
           <MagicPlusMark size={40} animated={busy} />
-          <div>
-            <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--mp-ink)]">
-              MagicPlus
-            </h1>
-            <p className="text-[12.5px] text-[var(--mp-muted)]">
-              Messagerie privée et transferts directs
-            </p>
-          </div>
+          <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--mp-ink)]">
+            MagicPlus
+          </h1>
         </div>
 
-        {/* État du serveur */}
-        <div className="mt-6 flex items-center justify-between border-y border-[var(--mp-hairline)] py-3">
-          <div className="flex items-center gap-2 text-[12.5px] text-[var(--mp-muted)]">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                relay.connected ? "bg-[var(--mp-lan)]" : "bg-[var(--mp-warning)]"
-              }`}
-            />
-            <span>
-              {relay.connected
-                ? "Serveur sécurisé prêt"
-                : relay.url
-                ? "Serveur injoignable"
-                : "Serveur non configuré"}
-            </span>
-          </div>
-          {!relay.connected && (
+        {/* État du serveur (affiché uniquement s'il n'est pas joignable) */}
+        {!relay.connected && (
+          <div className="mt-6 flex items-center justify-between border-y border-[var(--mp-hairline)] py-3">
+            <div className="flex items-center gap-2 text-[12.5px] text-[var(--mp-muted)]">
+              <span className="h-2 w-2 rounded-full bg-[var(--mp-warning)]" />
+              <span>{relay.url ? "Serveur injoignable" : "Serveur non configuré"}</span>
+            </div>
             <Button size="sm" variant="ghost" onPress={onRetry}>
               <RefreshCw className="h-3.5 w-3.5" />
               Réessayer
             </Button>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Description concise */}
         <p className="mt-5 text-[13.5px] leading-[1.55] text-[var(--mp-muted)]">
-          Connectez-vous avec votre compte Discord pour retrouver vos amis, vos discussions et vos
-          fichiers. Vos échanges restent chiffrés de bout en bout entre vos appareils.
+          Connectez-vous en utilisant votre compte Discord afin d'accéder à cette ressource.
         </p>
 
         {/* Bouton principal */}
         <Button
           size="lg"
           className="mp-btn-discord mt-6 w-full font-semibold text-white"
-          isDisabled={busy || !relay.url}
+          isDisabled={!relay.url}
           isPending={busy}
           onPress={onLogin}
         >
-          {busy ? "En attente de validation Discord…" : "Continuer avec Discord"}
+          {({ isPending }) => (
+            <>
+              <span className={isPending ? "invisible" : undefined}>Continuer avec Discord</span>
+              {isPending && (
+                <Spinner size="sm" color="current" className="pointer-events-none absolute text-white" />
+              )}
+            </>
+          )}
         </Button>
 
         {busy && (
@@ -81,18 +86,7 @@ export function LoginView({
           </p>
         )}
 
-        {error && (
-          <div className="mt-4 rounded-lg border border-[var(--mp-danger)]/35 bg-[var(--mp-danger-soft)] px-3 py-2 text-[12.5px] text-[var(--mp-danger-ink)]">
-            {error}
-          </div>
-        )}
-
-        {/* Garanties clés */}
         <div className="mt-6 flex flex-wrap gap-2">
-          <Chip size="sm" variant="soft" color="default">
-            <Lock className="h-3 w-3" />
-            Chiffrement de bout en bout
-          </Chip>
           <Chip size="sm" variant="soft" color="success">
             <Wifi className="h-3 w-3" />
             {runtime === "desktop" ? "Accélération LAN auto" : "Version navigateur"}

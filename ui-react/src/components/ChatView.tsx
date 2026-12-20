@@ -32,14 +32,22 @@ import {
   X,
   FileText,
 } from "./Icons";
-import type { ChatMessage, ConversationSummary, SocialUser } from "../lib/types";
+import type { ChatMessage, ConversationSummary, ServerProfile, SocialUser } from "../lib/types";
 import { AvatarWithStatus } from "./AvatarWithStatus";
 import { Mascot } from "./Mascot";
+import { ProfileCard } from "./ProfileCard";
+import { EmojiPickerPopover } from "./EmojiPickerPopover";
+import { useMediaViewer } from "./MediaViewerModal";
+import { GifPicker } from "./GifPicker";
+import type { GifResult } from "../lib/transport";
 
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "🔥", "🎉", "👀", "✅", "🙏"];
 
 export function ChatView({
   conversations,
+  getFilePreviewUrl,
+  searchGifs,
+  sendGif,
   friends,
   activeId,
   messages,
@@ -58,15 +66,20 @@ export function ChatView({
   openNewGroupSignal,
   onConsumeNewGroupSignal,
   onGoToFriends,
+  onTyping,
+  onOpenProfile,
 }: {
   conversations: ConversationSummary[];
+  getFilePreviewUrl: (path: string) => string;
+  searchGifs: (query: string) => Promise<GifResult[]>;
+  sendGif: (conversationId: string, gif: GifResult) => Promise<void>;
   friends: SocialUser[];
   activeId: string | null;
   messages: ChatMessage[];
   onSelect: (id: string) => void;
-  onSend: (conversationId: string, text: string, replyTo?: string | null) => Promise<void>;
-  onAttach: (conversationId: string, text: string) => Promise<void>;
-  onEdit: (conversationId: string, messageId: string, text: string) => Promise<void>;
+  onSend: (conversationId: string, text: string, replyTo?: string | null) => Promise<boolean>;
+  onAttach: (conversationId: string, text: string) => Promise<boolean>;
+  onEdit: (conversationId: string, messageId: string, text: string) => Promise<boolean>;
   onDelete: (conversationId: string, messageId: string) => Promise<void>;
   onReact: (conversationId: string, messageId: string, emoji: string) => Promise<void>;
   onPin: (conversationId: string, messageId: string, pin: boolean) => Promise<void>;
@@ -78,9 +91,14 @@ export function ChatView({
   openNewGroupSignal: number;
   onConsumeNewGroupSignal: () => void;
   onGoToFriends: () => void;
+  onTyping?: (conversationId: string) => void;
+  onOpenProfile?: (userId: string) => Promise<ServerProfile | null>;
 }) {
   const [filter, setFilter] = useState("");
   const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const { openMedia } = useMediaViewer();
   const [replyTo, setReplyTo] = useState<{ id: string; author: string; excerpt: string } | null>(
     null
   );
@@ -95,6 +113,7 @@ export function ChatView({
   const [groupName, setGroupName] = useState("");
   const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
   const [modalError, setModalError] = useState("");
+  const [profileView, setProfileView] = useState<ServerProfile | null>(null);
 
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -114,6 +133,35 @@ export function ChatView({
 
   const active = conversations.find((c) => c.id === activeId) ?? null;
 
+  const peerFriend = (conversation: ConversationSummary | null) => {
+    if (!conversation || conversation.kind !== "direct") return undefined;
+    const other = conversation.members.find((member) => !member.me && member.userId);
+    return friends.find(
+      (friend) =>
+        friend.id === other?.userId ||
+        friend.userId === other?.userId ||
+        friend.displayName === conversation.title ||
+        friend.username === conversation.title
+    );
+  };
+
+  const profileForMessage = (msg: ChatMessage) => {
+    if (msg.me) {
+      return { userId: msg.authorUserId, avatarUrl: msg.authorAvatarUrl };
+    }
+    const friend =
+      friends.find(
+        (f) =>
+          f.id === msg.authorUserId ||
+          f.userId === msg.authorUserId ||
+          f.devices.some((d) => d.id === msg.authorId)
+      ) || peerFriend(active);
+    return {
+      userId: msg.authorUserId || friend?.id || friend?.userId,
+      avatarUrl: friend?.avatarUrl || msg.authorAvatarUrl || (active?.kind === "direct" ? active.avatarUrl : undefined),
+    };
+  };
+
   const filtered = conversations.filter((c) =>
     c.title.toLowerCase().includes(filter.trim().toLowerCase())
   );
@@ -121,17 +169,21 @@ export function ChatView({
   const groups = filtered.filter((c) => c.kind === "group");
 
   const handleSubmit = async () => {
-    if (!active) return;
+    if (!active || sendingRef.current) return;
     const text = draft.trim();
     if (!text) return;
-    if (editing) {
-      await onEdit(active.id, editing.id, text);
-      setEditing(null);
-      setDraft("");
-    } else {
-      await onSend(active.id, text, replyTo?.id ?? null);
-      setReplyTo(null);
-      setDraft("");
+    sendingRef.current = true;
+    setSending(true);
+    try {
+      const ok = editing ? await onEdit(active.id, editing.id, text) : await onSend(active.id, text, replyTo?.id ?? null);
+      if (ok) {
+        setEditing(null);
+        setReplyTo(null);
+        setDraft((current) => current.trim() === text ? "" : current);
+      }
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
   };
 
@@ -160,6 +212,11 @@ export function ChatView({
           <AvatarWithStatus
             name={conv.title}
             initials={conv.initials}
+            src={
+              conv.kind === "direct"
+                ? peerFriend(conv)?.avatarUrl || conv.avatarUrl
+                : conv.avatarUrl
+            }
             size="sm"
             showStatus
             online={conv.online}
@@ -178,7 +235,9 @@ export function ChatView({
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-[12px] text-[var(--mp-muted)]">
-              {conv.preview || "Aucun message"}
+              {(conv.typing?.length ?? 0) > 0
+                ? `${conv.typing.join(", ")} écrit…`
+                : conv.preview || "Aucun message"}
             </span>
             {conv.unread > 0 && (
               <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[6px] bg-[var(--mp-badge-bg)] px-1.5 text-[10.5px] font-semibold text-[var(--mp-signal-ink)]">
@@ -316,13 +375,26 @@ export function ChatView({
                     <Hash className="h-4 w-4" />
                   </div>
                 ) : (
-                  <AvatarWithStatus
-                    name={active.title}
-                    initials={active.initials}
-                    size="sm"
-                    showStatus
-                    online={active.online}
-                  />
+                  <button
+                    type="button"
+                    className="rounded-full"
+                    onClick={() => {
+                      const other = active.members.find((m) => !m.me && m.userId);
+                      const userId = other?.userId || peerFriend(active)?.id;
+                      if (userId && onOpenProfile) {
+                        void onOpenProfile(userId).then((p) => p && setProfileView(p));
+                      }
+                    }}
+                  >
+                    <AvatarWithStatus
+                      name={active.title}
+                      initials={active.initials}
+                      src={peerFriend(active)?.avatarUrl || active.avatarUrl}
+                      size="sm"
+                      showStatus
+                      online={active.online}
+                    />
+                  </button>
                 )}
                 <h2 className="truncate text-[15px] font-semibold text-[var(--mp-ink)]">
                   {active.title}
@@ -408,7 +480,9 @@ export function ChatView({
                     const prev = messages[idx - 1];
                     const grouped =
                       prev &&
-                      prev.authorId === msg.authorId &&
+                      (prev.me && msg.me
+                        ? true
+                        : (prev.authorUserId || prev.authorId) === (msg.authorUserId || msg.authorId)) &&
                       !msg.replyTo &&
                       !prev.pinned &&
                       prev.time === msg.time;
@@ -422,11 +496,23 @@ export function ChatView({
                       >
                         <div className="w-8 shrink-0">
                           {!grouped ? (
-                            <AvatarWithStatus
-                              name={msg.authorName}
-                              initials={msg.authorInitials}
-                              size="sm"
-                            />
+                            <button
+                              type="button"
+                              className="rounded-full"
+                              onClick={() => {
+                                const profile = profileForMessage(msg);
+                                if (profile.userId && onOpenProfile) {
+                                  void onOpenProfile(profile.userId).then((p) => p && setProfileView(p));
+                                }
+                              }}
+                            >
+                              <AvatarWithStatus
+                                name={msg.authorName}
+                                initials={msg.authorInitials}
+                                src={profileForMessage(msg).avatarUrl}
+                                size="sm"
+                              />
+                            </button>
                           ) : (
                             <span className="invisible block pt-0.5 text-center text-[10.5px] text-[var(--mp-muted)] group-hover:visible">
                               {msg.time}
@@ -468,7 +554,9 @@ export function ChatView({
                               )}
                               {msg.me && (
                                 <span className="ml-1.5 inline-flex align-middle text-[var(--mp-muted)]">
-                                  {msg.status === "read" ? (
+                                  {msg.status === "sending" ? (
+                                    <span title="En attente de connexion" aria-label="En attente de connexion">...</span>
+                                  ) : msg.status === "read" ? (
                                     <CheckCheck className="h-3.5 w-3.5 text-[var(--mp-signal)]" />
                                   ) : msg.status === "delivered" ? (
                                     <CheckCheck className="h-3.5 w-3.5" />
@@ -480,20 +568,23 @@ export function ChatView({
                             </p>
                           )}
 
+                          {!msg.text && msg.me && <span className="text-[11px] text-[var(--mp-muted)]">{msg.status === "sending" ? "En attente de connexion" : msg.status === "read" ? "Lu" : msg.status === "delivered" ? "Reçu" : "Envoyé"}</span>}
                           {msg.attachments.length > 0 && (
                             <div className="mt-1.5 flex flex-wrap gap-2">
-                              {msg.attachments.map((att) => (
-                                <div
-                                  key={att.id}
-                                  className="inline-flex items-center gap-2 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-3 py-1.5 text-[12.5px]"
-                                >
+                              {msg.attachments.map((att) => {
+                                const url = att.path ? getFilePreviewUrl(att.path) : undefined;
+                                if (url && att.kind === "image") return (
+                                  <button key={att.id} type="button" onClick={() => openMedia({ url, title: att.name, fileName: att.name })} aria-label={`Agrandir ${att.name}`}>
+                                    <img src={url} alt={att.name} loading="lazy" className="max-h-64 max-w-full rounded-lg object-contain" />
+                                  </button>
+                                );
+                                if (url && att.kind === "video") return <video key={att.id} src={url} controls preload="metadata" className="max-h-64 max-w-full rounded-lg" />;
+                                return <div key={att.id} className="inline-flex items-center gap-2 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] px-3 py-1.5 text-[12.5px]">
                                   <FileText className="h-4 w-4 text-[var(--mp-muted)]" />
-                                  <span className="font-medium text-[var(--mp-ink)]">
-                                    {att.name}
-                                  </span>
+                                  {url ? <a href={url} download={att.name} className="font-medium text-[var(--mp-signal)]">{att.name}</a> : <span>{att.name} ({msg.uploadPending ? "en attente" : "indisponible"})</span>}
                                   <span className="text-[var(--mp-muted)]">{att.size}</span>
-                                </div>
-                              ))}
+                                </div>;
+                              })}
                             </div>
                           )}
 
@@ -519,7 +610,7 @@ export function ChatView({
                         </div>
 
                         {/* Barre d'actions flottante au survol */}
-                        <div className="invisible absolute -top-3 right-2 flex items-center gap-0.5 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-0.5 shadow-sm group-hover:visible">
+                        <div className={`${msg.uploadPending ? "hidden" : "invisible group-hover:visible"} absolute -top-3 right-2 flex items-center gap-0.5 rounded-lg border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-0.5 shadow-sm`}>
                           <Popover>
                             <Button
                               size="sm"
@@ -621,16 +712,28 @@ export function ChatView({
                   </div>
                   <div className="space-y-1">
                     {active.members.map((m) => (
-                      <div key={m.id} className="flex items-center gap-2 rounded-md px-1.5 py-1">
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            m.online ? "bg-[var(--mp-lan)]" : "bg-zinc-500"
-                          }`}
+                      <button
+                        key={m.userId || m.id}
+                        type="button"
+                        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-[var(--mp-rail-hover)]"
+                        onClick={() => {
+                          if (m.userId && onOpenProfile) {
+                            void onOpenProfile(m.userId).then((p) => p && setProfileView(p));
+                          }
+                        }}
+                      >
+                        <AvatarWithStatus
+                          name={m.name}
+                          initials={m.name.slice(0, 2).toUpperCase()}
+                          src={m.avatarUrl}
+                          size="sm"
+                          showStatus
+                          online={m.online}
                         />
                         <span className="truncate text-[13px] text-[var(--mp-ink)]">
                           {m.me ? `${m.name} (vous)` : m.name}
                         </span>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </aside>
@@ -662,13 +765,27 @@ export function ChatView({
                   </div>
                 )}
 
+                {(active.typing?.length ?? 0) > 0 && (
+                  <p className="mb-1.5 px-1 text-[12px] text-[var(--mp-muted)]">
+                    {active.typing.join(", ")} {active.typing.length > 1 ? "sont en train d'écrire…" : "est en train d'écrire…"}
+                  </p>
+                )}
                 <div className="flex items-end gap-2 rounded-[10px] border border-[var(--mp-hairline)] bg-[var(--mp-canvas)] p-2 focus-within:border-[var(--mp-signal)] focus-within:ring-2 focus-within:ring-[var(--mp-signal)]/15">
                   <Button
                     size="sm"
                     isIconOnly
                     variant="ghost"
                     aria-label="Joindre un fichier"
-                    onPress={() => void onAttach(active.id, draft)}
+                    isDisabled={sending || Boolean(editing)}
+                    onPress={() => {
+                      if (sendingRef.current) return;
+                      const text = draft;
+                      sendingRef.current = true;
+                      setSending(true);
+                      void onAttach(active.id, text).then((sent) => {
+                        if (sent) setDraft((current) => current === text ? "" : current);
+                      }).finally(() => { sendingRef.current = false; setSending(false); });
+                    }}
                     className="h-8 w-8 shrink-0 text-[var(--mp-muted)]"
                   >
                     <Paperclip className="h-4 w-4" />
@@ -677,7 +794,10 @@ export function ChatView({
                   <TextArea
                     rows={1}
                     value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      if (active && onTyping) onTyping(active.id);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.shiftKey) {
                         e.preventDefault();
@@ -688,37 +808,14 @@ export function ChatView({
                     className="max-h-36 min-h-[32px] flex-1 resize-none border-0 bg-transparent px-1 py-1 text-[14px] shadow-none outline-none focus:ring-0"
                   />
 
-                  <Popover>
-                    <Button
-                      size="sm"
-                      isIconOnly
-                      variant="ghost"
-                      aria-label="Insérer un émoji"
-                      className="h-8 w-8 shrink-0 text-[var(--mp-muted)]"
-                    >
-                      <Smile className="h-4 w-4" />
-                    </Button>
-                    <Popover.Content placement="top end" className="p-1.5">
-                      <Popover.Dialog className="flex gap-1 outline-none">
-                        {QUICK_EMOJIS.map((em) => (
-                          <button
-                            key={em}
-                            type="button"
-                            onClick={() => setDraft((d) => d + em)}
-                            className="rounded-md p-1.5 text-[16px] hover:bg-[var(--mp-rail-hover)]"
-                          >
-                            {em}
-                          </button>
-                        ))}
-                      </Popover.Dialog>
-                    </Popover.Content>
-                  </Popover>
+                  <GifPicker search={searchGifs} send={(gif) => sendGif(active.id, gif)} />
+                  <EmojiPickerPopover onSelect={(emoji) => setDraft((d) => d + emoji)} />
 
                   <Button
                     size="sm"
                     isIconOnly
                     aria-label="Envoyer"
-                    isDisabled={!draft.trim()}
+                    isDisabled={!draft.trim() || sending}
                     onPress={() => void handleSubmit()}
                     className="h-8 w-8 shrink-0"
                   >
@@ -929,6 +1026,33 @@ export function ChatView({
                   Enregistrer
                 </Button>
               </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
+
+      <Modal isOpen={Boolean(profileView)} onOpenChange={(open) => !open && setProfileView(null)}>
+        <Modal.Backdrop>
+          <Modal.Container>
+            <Modal.Dialog className="sm:max-w-[340px] p-0 overflow-hidden">
+              <Modal.CloseTrigger />
+              {profileView && (
+                <ProfileCard
+                  account={{
+                    userId: profileView.userId,
+                    discordId: profileView.discordId,
+                    username: profileView.username,
+                    displayName: profileView.displayName,
+                    avatarUrl: profileView.avatarUrl,
+                    isDiscord: true,
+                    devices: [],
+                  }}
+                  profile={profileView}
+                  initials={profileView.displayName.slice(0, 2).toUpperCase()}
+                  presence="online"
+                  showMeta
+                />
+              )}
             </Modal.Dialog>
           </Modal.Container>
         </Modal.Backdrop>

@@ -255,6 +255,8 @@ pub struct AccountView {
     pub devices: Vec<String>,
     /// Vrai si connecté via Discord OAuth2 (pas de mot de passe local).
     pub is_discord: bool,
+    /// Identifiant Discord du compte, s'il est lié.
+    pub discord_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -303,7 +305,8 @@ impl Engine {
         let username = keys.username;
         let avatar_url = keys.avatar_url;
         let devices = lock(&self.inner.account_devices).iter().map(|d| if d.name.is_empty() { d.id.clone() } else { d.name.clone() }).collect();
-        Some(AccountView { username, display_name, avatar_url, devices, is_discord })
+        let discord_id = keys.discord_id;
+        Some(AccountView { username, display_name, avatar_url, devices, is_discord, discord_id })
     }
 
     /// Crée un compte avec cet appareil. Renvoie la clé de secours, à noter.
@@ -631,6 +634,25 @@ impl Engine {
         if changed {
             let _ = self.save_account(&keys);
         }
+    }
+
+    /// Lit le profil complet d'un autre compte depuis le serveur relais.
+    pub fn fetch_user_profile(&self, user_id: &str) -> Result<serde_json::Value> {
+        let url = self.relay_url()?;
+        let safe: String = user_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if safe.is_empty() {
+            bail!("identifiant invalide");
+        }
+        let path = format!("/v1/users/{safe}/profile");
+        let response = self.inner.relay_call(&url, "GET", &path, None, 30)?;
+        if response.status != 200 {
+            return Err(profile_error(response.status, &response.body));
+        }
+        let value: serde_json::Value = serde_json::from_slice(&response.body).context("profil serveur illisible")?;
+        Ok(resolve_profile_urls(&url, value))
     }
 
     /// Lit le profil complet depuis le serveur relais.

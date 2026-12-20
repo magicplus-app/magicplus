@@ -4,6 +4,7 @@
 //! - `MAGICPLUS_RELAIS_DATA` : dossier des données locales (clé du relais, blobs si sans S3, SQLite si sans PostgreSQL).
 //! - `DATABASE_URL` (ou `MAGICPLUS_RELAIS_DATABASE_URL`) : URL PostgreSQL (`postgres://...`). Si absente, fallback SQLite local.
 //! - `MAGICPLUS_RELAIS_DB_MAX_CONNS` : taille maximale du pool PostgreSQL (défaut `16`).
+//! - `REDIS_URL` (ou `MAGICPLUS_RELAIS_REDIS_URL`) : URL Redis (`redis://...`). Si absente, fallback mémoire locale.
 //! - `MAGICPLUS_RELAIS_BIND` : adresse d'écoute (défaut `127.0.0.1:8787`).
 //! - `MAGICPLUS_RELAIS_MESSAGE_DAYS` / `MAGICPLUS_RELAIS_BLOB_DAYS` : rétention en jours (`0` = indéterminée).
 //! - `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`,
@@ -21,9 +22,10 @@ async fn main() -> anyhow::Result<()> {
     let config = magicplus_relais::RelayConfig::from_env();
     let relay = magicplus_relais::Relay::open_with_config_async(&dir, config).await?;
     tracing::info!(
-        "relais MagicPlus {} sur {bind}, base={}, stockage={}, dossier={}{}",
+        "relais MagicPlus {} sur {bind}, base={}, cache={}, stockage={}, dossier={}{}",
         magicplus_relais::VERSION,
         relay.database_kind(),
+        relay.cache_kind(),
         relay.storage_kind(),
         dir.display(),
         relay.s3_bucket().map(|b| format!(" (bucket={b})")).unwrap_or_default()

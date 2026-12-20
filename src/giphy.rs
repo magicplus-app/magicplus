@@ -116,6 +116,18 @@ fn download(url: &str) -> Result<Vec<u8>> {
 }
 
 impl Engine {
+    /// Search through the authenticated MagicPlus relay without exposing the GIPHY key.
+    pub fn search_server_gifs(&self, query: &str) -> Result<Vec<GifResult>> {
+        let relay = self.inner.relay_url().ok_or_else(|| anyhow!("Relais indisponible"))?;
+        let path = format!("/v1/gifs?q={}", encode(query.trim()));
+        let response = self.inner.relay_call(&relay, "GET", &path, None, 30)?;
+        let value: serde_json::Value = serde_json::from_slice(&response.body).context("Reponse GIF invalide")?;
+        if response.status != 200 {
+            bail!("{}", value["error"].as_str().unwrap_or("Recherche GIF indisponible"));
+        }
+        Ok(serde_json::from_value(value["data"].clone()).context("Resultats GIF invalides")?)
+    }
+
     /// Clé d'API GIPHY (paramètres, sinon variable d'environnement `MAGICPLUS_GIPHY_KEY`).
     pub fn giphy_key(&self) -> Option<String> {
         self.snapshot()

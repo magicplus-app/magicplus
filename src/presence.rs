@@ -1,4 +1,4 @@
-//! Présence, comme sur Discord : en ligne, inactif, ne pas déranger, invisible ; passage
+//! Présence, comme sur Discord : en ligne, inactif, occupé, ne pas déranger, invisible ; passage
 //! automatique en « inactif » quand l'ordinateur n'est plus utilisé. Règles des notifications
 //! (préférences, mentions), appliquées par `Inner::notify`.
 //!
@@ -26,6 +26,8 @@ pub enum Presence {
     #[default]
     Online,
     Idle,
+    /// Occupé : visible par les autres, notifications conservées.
+    Busy,
     /// Ne pas déranger : aucune notification.
     Dnd,
     /// Choisi seulement : annoncé `Offline`.
@@ -39,6 +41,7 @@ impl Presence {
         match self {
             Presence::Online => "En ligne",
             Presence::Idle => "Inactif",
+            Presence::Busy => "Occupé",
             Presence::Dnd => "Ne pas déranger",
             Presence::Invisible => "Invisible",
             Presence::Offline => "Hors ligne",
@@ -50,18 +53,19 @@ impl Presence {
         if self == Presence::Invisible { Presence::Offline } else { self }
     }
 
-    /// 0 hors ligne, 1 en ligne, 2 inactif, 3 ne pas déranger (pastilles de l'interface).
+    /// 0 hors ligne, 1 en ligne, 2 inactif, 3 ne pas déranger, 4 occupé (pastilles de l'interface).
     pub fn code(self) -> i32 {
         match self {
             Presence::Online => 1,
             Presence::Idle => 2,
             Presence::Dnd => 3,
+            Presence::Busy => 4,
             Presence::Invisible | Presence::Offline => 0,
         }
     }
 
     /// Présences proposées dans le menu.
-    pub const CHOICES: [Presence; 4] = [Presence::Online, Presence::Idle, Presence::Dnd, Presence::Invisible];
+    pub const CHOICES: [Presence; 5] = [Presence::Online, Presence::Idle, Presence::Busy, Presence::Dnd, Presence::Invisible];
 }
 
 /// Quels messages déclenchent une notification d'un groupe.

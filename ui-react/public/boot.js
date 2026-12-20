@@ -16,7 +16,10 @@
     "Pour votre santé, pratiquez une activité physique régulière.",
     "L\u2019abus d\u2019alcool est dangereux pour la santé. À consommer avec modération.",
   ];
-  var chosen = phrases[Math.floor(Math.random() * phrases.length)];
+  var isDesktop = Boolean(window.__TAURI_INTERNALS__);
+  var chosen = isDesktop
+    ? phrases[Math.floor(Math.random() * phrases.length)]
+    : "Chargement de la ressource...";
   window.__mpLoadingPhrase = chosen;
   window.__mpBootStart = Date.now();
 

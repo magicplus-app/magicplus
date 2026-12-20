@@ -423,6 +423,15 @@ const PG_SCHEMA_STATEMENTS: &[&str] = &[
         PRIMARY KEY (user_a, user_b)
     )",
     "CREATE INDEX IF NOT EXISTS user_friends_b ON user_friends (user_b, status)",
+    "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS user_id TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS accounts_user_id ON accounts (user_id)",
+    "ALTER TABLE discord_accounts ADD COLUMN IF NOT EXISTS user_id TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS discord_accounts_user_id ON discord_accounts (user_id)",
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS snowflake_id TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS messages_snowflake_id ON messages (snowflake_id)",
+    "ALTER TABLE profile_media ADD COLUMN IF NOT EXISTS snowflake_id TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS profile_media_snowflake_id ON profile_media (snowflake_id)",
+    "ALTER TABLE profile_media ADD COLUMN IF NOT EXISTS cdn_url TEXT",
 ];
 
 impl Db {
@@ -478,11 +487,66 @@ impl Db {
         ensure_sqlite_column(&db, "discord_profiles", "name_color_end", "TEXT")?;
         ensure_sqlite_column(&db, "discord_profiles", "theme_angle", "INTEGER NOT NULL DEFAULT 135")?;
         db.execute_batch(crate::social::SCHEMA)?;
+        ensure_sqlite_column(&db, "accounts", "user_id", "TEXT")?;
+        ensure_sqlite_column(&db, "discord_accounts", "user_id", "TEXT")?;
+        ensure_sqlite_column(&db, "messages", "snowflake_id", "TEXT")?;
+        ensure_sqlite_column(&db, "profile_media", "snowflake_id", "TEXT")?;
+        ensure_sqlite_column(&db, "profile_media", "cdn_url", "TEXT")?;
+        db.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS accounts_user_id ON accounts (user_id);
+             CREATE UNIQUE INDEX IF NOT EXISTS discord_accounts_user_id ON discord_accounts (user_id);
+             CREATE UNIQUE INDEX IF NOT EXISTS messages_snowflake_id ON messages (snowflake_id);
+             CREATE UNIQUE INDEX IF NOT EXISTS profile_media_snowflake_id ON profile_media (snowflake_id);",
+        )?;
+        backfill_sqlite_snowflakes(&db)?;
         Ok(Self::Sqlite(Arc::new(Mutex::new(db))))
     }
 
     pub fn is_postgres(&self) -> bool {
         matches!(self, Self::Postgres(_))
+    }
+
+    /// Attribue un identifiant Snowflake unique (horodaté selon la date d'origine) aux lignes
+    /// existantes des comptes, messages et médias qui n'en possèdent pas encore.
+    pub async fn backfill_snowflakes(&self) -> anyhow::Result<()> {
+        let specs = [
+            ("discord_accounts", "discord_id", "user_id", "created"),
+            ("accounts", "username", "user_id", "created"),
+            ("profile_media", "id", "snowflake_id", "created_ms"),
+        ];
+        for (table, pk, target, ts_col) in specs {
+            let rows = self
+                .query_all(
+                    &format!("SELECT {pk}, {ts_col} FROM {table} WHERE {target} IS NULL OR {target} = '' ORDER BY {ts_col}, {pk}"),
+                    &[],
+                )
+                .await?;
+            for (seq, row) in rows.into_iter().enumerate() {
+                let ts = row.int(1) + (seq as i64 / 4096);
+                let sf = crate::snowflake::id_for_timestamp_string(ts, seq as i64);
+                self.execute(
+                    &format!("UPDATE {table} SET {target} = ?1 WHERE {pk} = ?2"),
+                    &[DbVal::from(sf), DbVal::from(row.text(0))],
+                )
+                .await?;
+            }
+        }
+        let msg_rows = self
+            .query_all(
+                "SELECT id, sent_ms FROM messages WHERE snowflake_id IS NULL OR snowflake_id = '' ORDER BY id",
+                &[],
+            )
+            .await?;
+        for (seq, row) in msg_rows.into_iter().enumerate() {
+            let ts = row.int(1) + (seq as i64 / 4096);
+            let sf = crate::snowflake::id_for_timestamp_string(ts, seq as i64);
+            self.execute(
+                "UPDATE messages SET snowflake_id = ?1 WHERE id = ?2",
+                &[DbVal::from(sf), DbVal::from(row.int(0))],
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     pub fn kind(&self) -> &'static str {
@@ -618,9 +682,10 @@ impl Db {
                             return Err(StoreMsgError::Full(to.clone()));
                         }
                     }
+                    let sf = crate::snowflake::next_id_string();
                     let id: i64 = sqlx::query_scalar(
-                        "INSERT INTO messages (recipient, sender, sent_ms, payload, acked, size, s3_key)
-                         VALUES ($1, $2, $3, $4, 0, $5, $6)
+                        "INSERT INTO messages (recipient, sender, sent_ms, payload, acked, size, s3_key, snowflake_id)
+                         VALUES ($1, $2, $3, $4, 0, $5, $6, $7)
                          RETURNING id",
                     )
                     .bind(to.as_str())
@@ -629,6 +694,7 @@ impl Db {
                     .bind(payload.as_slice())
                     .bind(*size)
                     .bind(s3_key.as_deref())
+                    .bind(sf.as_str())
                     .fetch_one(&mut *tx)
                     .await
                     .map_err(|e| StoreMsgError::Db(e.into()))?;
@@ -663,10 +729,11 @@ impl Db {
                             return Err(StoreMsgError::Full(to.clone()));
                         }
                     }
+                    let sf = crate::snowflake::next_id_string();
                     tx.execute(
-                        "INSERT INTO messages (recipient, sender, sent_ms, payload, acked, size, s3_key)
-                         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
-                        rusqlite::params![to, sender, now, payload, size, s3_key],
+                        "INSERT INTO messages (recipient, sender, sent_ms, payload, acked, size, s3_key, snowflake_id)
+                         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)",
+                        rusqlite::params![to, sender, now, payload, size, s3_key, sf],
                     )
                     .map_err(|e| StoreMsgError::Db(e.into()))?;
                     saved.push((tx.last_insert_rowid(), to.clone()));
@@ -676,6 +743,43 @@ impl Db {
             }
         }
     }
+}
+
+fn backfill_sqlite_snowflakes(db: &Connection) -> anyhow::Result<()> {
+    let specs = [
+        ("discord_accounts", "discord_id", "user_id", "created"),
+        ("accounts", "username", "user_id", "created"),
+        ("profile_media", "id", "snowflake_id", "created_ms"),
+    ];
+    for (table, pk, target, ts_col) in specs {
+        let mut stmt = db.prepare(&format!(
+            "SELECT {pk}, {ts_col} FROM {table} WHERE {target} IS NULL OR {target} = '' ORDER BY {ts_col}, {pk}"
+        ))?;
+        let rows: Vec<(String, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (seq, (id, ts)) in rows.into_iter().enumerate() {
+            let sf = crate::snowflake::id_for_timestamp_string(ts + (seq as i64 / 4096), seq as i64);
+            db.execute(
+                &format!("UPDATE {table} SET {target} = ?1 WHERE {pk} = ?2"),
+                rusqlite::params![sf, id],
+            )?;
+        }
+    }
+    let mut stmt = db.prepare(
+        "SELECT id, sent_ms FROM messages WHERE snowflake_id IS NULL OR snowflake_id = '' ORDER BY id",
+    )?;
+    let msg_rows: Vec<(i64, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (seq, (id, ts)) in msg_rows.into_iter().enumerate() {
+        let sf = crate::snowflake::id_for_timestamp_string(ts + (seq as i64 / 4096), seq as i64);
+        db.execute(
+            "UPDATE messages SET snowflake_id = ?1 WHERE id = ?2",
+            rusqlite::params![sf, id],
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

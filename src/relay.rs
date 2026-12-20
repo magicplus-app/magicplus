@@ -306,7 +306,36 @@ impl Inner {
         if let Some(member) = self.chat_member_by_key(id, key_b64) {
             return Some(SenderInfo { id: member.id, name: member.name, platform: member.platform, public_key: member.public_key, trusted: false });
         }
+        if let Some(sender) = self.social_device_sender(id, key_b64) {
+            return Some(sender);
+        }
         self.friend_request_sender(id, key_b64)
+    }
+
+    /// Appareil d'un ami ou de notre compte, même s'il n'est pas encore dans la liste des associés.
+    fn social_device_sender(&self, id: &str, key_b64: &str) -> Option<SenderInfo> {
+        let social = lock(&self.social);
+        if let Some(dev) = social.my_devices.iter().find(|d| d.id == id && d.public_key == key_b64) {
+            return Some(SenderInfo {
+                id: dev.id.clone(),
+                name: if dev.name.is_empty() { dev.id.clone() } else { dev.name.clone() },
+                platform: dev.platform.clone(),
+                public_key: dev.public_key.clone(),
+                trusted: true,
+            });
+        }
+        for friend in &social.friends {
+            if let Some(dev) = friend.devices.iter().find(|d| d.id == id && d.public_key == key_b64) {
+                return Some(SenderInfo {
+                    id: dev.id.clone(),
+                    name: friend.label().to_string(),
+                    platform: dev.platform.clone(),
+                    public_key: dev.public_key.clone(),
+                    trusted: true,
+                });
+            }
+        }
+        None
     }
 
     /// Traite un paquet relevé. Renvoie l'accusé à déposer en retour (événements de discussion).
@@ -400,25 +429,76 @@ impl Inner {
             messages: Vec<Incoming>,
         }
         let inbox: Inbox = serde_json::from_slice(&response.body).context("relevé illisible")?;
-        let Some(last) = inbox.messages.iter().map(|m| m.id).max() else { return Ok(0) };
+        if inbox.messages.is_empty() {
+            return Ok(0);
+        }
         let mut acks = Vec::new();
+        let mut ack_upto = 0_i64;
         for incoming in &inbox.messages {
             match self.relay_receive(incoming) {
-                Ok(Some(ack)) => acks.push(ack),
-                Ok(None) => {}
-                // Paquet refusé : jeté (il ne s'ouvrira pas mieux plus tard), les autres passent.
-                Err(error) => eprintln!("[relais] paquet de {} ignoré : {error}", incoming.from),
+                Ok(Some(ack)) => {
+                    acks.push(ack);
+                    ack_upto = incoming.id;
+                }
+                Ok(None) => ack_upto = incoming.id,
+                Err(error) => {
+                    let text = error.to_string();
+                    // Expéditeur encore inconnu : on garde le paquet, la synchro des amis le rendra lisible.
+                    if text.contains("expéditeur inconnu") || text.contains("conversation inconnue") {
+                        eprintln!("[relais] paquet de {} conservé : {text}", incoming.from);
+                        break;
+                    }
+                    eprintln!("[relais] paquet de {} ignoré : {text}", incoming.from);
+                    ack_upto = incoming.id;
+                }
             }
         }
         if !acks.is_empty() {
             self.relay_send(acks)?;
         }
-        let request = serde_json::json!({ "upTo": last });
-        let response = self.relay_call(url, "POST", "/v1/messages/ack", Some((request.to_string().as_bytes(), "application/json")), 20)?;
-        if response.status != 200 {
-            bail!("relais : {}", json_error(&response));
+        if ack_upto > 0 {
+            let request = serde_json::json!({ "upTo": ack_upto });
+            let response = self.relay_call(url, "POST", "/v1/messages/ack", Some((request.to_string().as_bytes(), "application/json")), 20)?;
+            if response.status != 200 {
+                bail!("relais : {}", json_error(&response));
+            }
         }
         Ok(inbox.messages.len())
+    }
+
+    /// Rejoue l'historique serveur pour récupérer les messages manqués (autre appareil, paquet conservé).
+    pub(crate) fn relay_replay_history(&self) -> Result<usize> {
+        let mut after = 0_i64;
+        let mut applied = 0;
+        for _ in 0..20 {
+            let batch = self.relay_fetch_history(after, 200)?;
+            if batch.is_empty() {
+                break;
+            }
+            for item in &batch {
+                let id = item["id"].as_i64().unwrap_or(0);
+                if id > after {
+                    after = id;
+                }
+                let incoming = Incoming {
+                    id,
+                    from: item["from"].as_str().unwrap_or("").to_string(),
+                    from_key: item["fromKey"].as_str().unwrap_or("").to_string(),
+                    payload: item["payload"].as_str().unwrap_or("").to_string(),
+                };
+                let me = self.identity.read().unwrap_or_else(|p| p.into_inner()).id.clone();
+                if incoming.from == me || incoming.from.is_empty() {
+                    continue;
+                }
+                if self.relay_receive(&incoming).is_ok() {
+                    applied += 1;
+                }
+            }
+            if batch.len() < 200 {
+                break;
+            }
+        }
+        Ok(applied)
     }
 }
 
@@ -455,11 +535,52 @@ pub(crate) fn spawn_relay_listener(inner: Arc<Inner>) {
             }
         });
     }
+    {
+        let friends_inner = inner.clone();
+        thread::spawn(move || {
+            let mut failures: u32 = 0;
+            while !friends_inner.shutdown.load(Ordering::SeqCst) {
+                let has_discord = lock(&friends_inner.account)
+                    .as_ref()
+                    .is_some_and(|a| a.discord_id.is_some());
+                if friends_inner.relay_url().is_none()
+                    || !lock(&friends_inner.relay).connected
+                    || !has_discord
+                {
+                    thread::sleep(Duration::from_millis(400));
+                    continue;
+                }
+                match friends_inner.poll_friends(LONG_POLL_SECONDS) {
+                    Ok(crate::social::FriendsPollResult::Changed)
+                    | Ok(crate::social::FriendsPollResult::Unchanged) => {
+                        failures = 0;
+                    }
+                    Ok(crate::social::FriendsPollResult::Legacy) => {
+                        failures = 0;
+                        let until = Instant::now() + Duration::from_secs(5);
+                        while Instant::now() < until && !friends_inner.shutdown.load(Ordering::SeqCst) {
+                            thread::sleep(Duration::from_millis(200));
+                        }
+                    }
+                    Err(error) => {
+                        failures += 1;
+                        let delay = Duration::from_secs((2_u64 << failures.min(4)).min(30));
+                        eprintln!("[amis] attente temps réel : {error} ; nouvel essai dans {delay:?}");
+                        let until = Instant::now() + delay;
+                        while Instant::now() < until && !friends_inner.shutdown.load(Ordering::SeqCst) {
+                            thread::sleep(Duration::from_millis(200));
+                        }
+                    }
+                }
+            }
+        });
+    }
     thread::spawn(move || {
         let mut failures: u32 = 0;
         // Listes d'appareils des comptes (le nôtre, nos amis) : relues au démarrage puis toutes
         // les 10 minutes, pour associer les appareils ajoutés ailleurs.
         let mut devices_checked: Option<Instant> = None;
+        let mut history_replayed = false;
         while !inner.shutdown.load(Ordering::SeqCst) {
             let Some(url) = inner.relay_url() else {
                 inner.set_relay_status(false, String::new());
@@ -475,6 +596,12 @@ pub(crate) fn spawn_relay_listener(inner: Arc<Inner>) {
                 Ok(_) => {
                     failures = 0;
                     inner.set_relay_status(true, String::new());
+                    if !history_replayed {
+                        history_replayed = true;
+                        if let Err(error) = inner.relay_replay_history() {
+                            eprintln!("[relais] historique non rejoué : {error}");
+                        }
+                    }
                     crate::relay_media::run_blob_downloads(&inner, &url);
                     let due = devices_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(600));
                     if due && lock(&inner.account).is_some() {

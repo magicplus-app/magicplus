@@ -7,7 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
-import { Button, Modal, Slider, Tooltip } from "@heroui/react";
+import { Button, Modal, Slider, Spinner, Tooltip } from "@heroui/react";
 import type { ProfileMediaKind } from "../lib/types";
 import { X } from "./Icons";
 
@@ -528,7 +528,14 @@ export function ImageCropModal({
                   Annuler
                 </Button>
                 <Button size="sm" variant="primary" isPending={busy} onPress={() => void handleApply()}>
-                  Appliquer
+                  {({ isPending }) => (
+                    <>
+                      <span className={isPending ? "invisible" : undefined}>Appliquer</span>
+                      {isPending && (
+                        <Spinner size="sm" color="current" className="pointer-events-none absolute text-white" />
+                      )}
+                    </>
+                  )}
                 </Button>
               </div>
             </footer>

@@ -1,0 +1,17 @@
+services:
+  giphy:
+    container_name: magicplus-giphy
+    image: python:3.12-alpine
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    env_file: /srv/magicplus/giphy/credentials.env
+    volumes:
+      - /srv/magicplus/giphy/server.py:/app/server.py:ro
+    command: ["python", "-u", "/app/server.py"]
+    networks: [dokploy-network]
+networks:
+  dokploy-network:
+    external: true
